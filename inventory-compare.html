@@ -33,12 +33,12 @@ table{width:100%;border-collapse:separate;border-spacing:0;min-width:880px;font-
 </style></head><body><main class="wrap">
 <header>
 <h1>買取価格比較</h1>
-<div class="sub">2026/11/20保存データ｜前回リストと仮在庫は切り替え可能。参考相場と店舗買取は区別して表示します。</div>
+<div class="sub">2026/12/05 一部相場更新｜前回リスト／仮在庫を比較できます。Clove・フルアヘッドは11月以前の保存値で、最新価格ではありません。</div>
 <div class="stats">
  <div class="stat"><b id="sTypes">—</b><span>表示種類</span></div>
  <div class="stat"><b id="sBoth">—</b><span>Clove・フルアヘッド両店比較</span></div>
  <div class="stat"><b id="sPriced">—</b><span>店舗価格あり（対象枚数）</span></div>
- <div class="stat"><b id="sTotal">—</b><span>店舗価格判明分の見込総額</span></div>
+ <div class="stat"><b id="sTotal">—</b><span>店舗過去値による参考合計</span></div>
 </div>
 </header>
 <section class="controls" aria-label="検索と絞り込み">
@@ -61,11 +61,11 @@ table{width:100%;border-collapse:separate;border-spacing:0;min-width:880px;font-
 <div class="summary" id="summary">読み込み中…</div>
 <section id="cards" class="list"></section>
 <section id="tableView" class="tablebox" hidden><table><thead><tr><th>カード名・型番</th><th>枚数</th><th>一般市場※</th><th>Clove</th><th>フルアヘッド</th><th>店舗最高</th><th>店舗間差<br>(1枚)</th><th>価格判明分の合計</th></tr></thead><tbody id="tbody"></tbody></table></section>
-<p class="legend"><b>見方：</b>「一般市場」は過去に記録した参考買取であり、現在売れる確定価格ではありません。「店舗最高」はClove・フルアヘッドの判明価格だけで計算します。<b>—は0円ではなく未照合</b>、要確認のカードは合計額に入れません。保存値には古い価格や日付不明の価格が含まれます。実際の査定額は買取時点の相場・状態・枚数制限・送料・手数料によって変わります。</p>
+<p class="legend"><b>更新状況（2026/12/05）：</b>一般市場の参考買取17種類を個別照合し、うち12種類の金額を変更しました。Cloveとフルアヘッドは全件の再取得ができておらず、掲載している店舗価格は11月以前の保存値です。確認が古い価格・確認日不明の価格は日付と注意色で区別しています。<br><b>見方：</b>「一般市場」は過去に記録した参考買取であり、現在売れる確定価格ではありません。「店舗最高」はClove・フルアヘッドの判明価格だけで計算します。<b>—は0円ではなく未照合</b>、要確認のカードは合計額に入れません。保存値には古い価格や日付不明の価格が含まれます。実際の査定額は買取時点の相場・状態・枚数制限・送料・手数料によって変わります。</p>
 </main>
 <script>
 'use strict';
-const DATA='/assets/review/inventory-comparison.json?v=20261120-1900';
+const DATA='/assets/review/inventory-comparison.json?v=20261205-1711';
 const $=id=>document.getElementById(id);
 const yen=n=>'¥'+Math.round(Number(n)||0).toLocaleString('ja-JP');
 const esc=s=>String(s==null?'':s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -82,7 +82,7 @@ function winner(z){
 }
 function gap(z){const c=price(z,'clove'),f=price(z,'fullahead');return c!==null&&f!==null?Math.abs(c-f):null}
 function diffMarket(z){const b=winner(z),m=price(z,'market');return b!==null&&m!==null?b.price-m:null}
-function oldish(z,k){const v=z[k];return !!v&&(v.freshness!=='current'||!/^2026-11-(19|20)$/.test(v.checked||''))}
+function oldish(z,k){const v=z[k];if(!v)return false;const m=String(v.checked||'').match(/\b(20\d{2}-\d{2}-\d{2})\b/);if(!m)return true;const ts=Date.parse(m[1]+'T23:59:59+09:00');return !Number.isFinite(ts)||ts<Date.now()-3*86400000;}
 function stamp(v){
  if(!v)return '未照合';
  if(v.checked==='snapshot')return '保存値・日付不明';
@@ -122,10 +122,10 @@ function values(){
 }
 function officialLinks(z){
  const name=encodeURIComponent(z.name);
- const clove='https://base.clove.jp/prices/pokemon?title='+name;
+ const clove='https://base.clove.jp/prices/pokemon';
  const full='https://fullahead-buy.com/?shopbrand=pk&view=text';
  const lookup='https://www.google.com/search?q='+encodeURIComponent('site:fullahead-buy.com '+z.name+' '+z.code);
- return '<a href="'+clove+'" target="_blank" rel="noopener noreferrer">Clove公式で検索 ↗</a>'+
+ return (z.market&&z.market.url?'<a href="'+esc(z.market.url)+'" target="_blank" rel="noopener noreferrer">一般市場の根拠 ↗</a>':'')+'<a href="'+clove+'" target="_blank" rel="noopener noreferrer">Clove公式表 ↗</a>'+
  '<a href="'+full+'" target="_blank" rel="noopener noreferrer">フルアヘッド公式表 ↗</a>'+
  '<a href="'+lookup+'" target="_blank" rel="noopener noreferrer">同カードをWeb検索 ↗</a>';
 }
@@ -169,7 +169,8 @@ function render(){
  const v=visible;let qty=0,both=0,known=0,estimate=0,market=0;
  for(const z of v){const n=count(z),b=winner(z);qty+=n;if(gap(z)!==null&&!z.review)both++;if(price(z,'market')!==null)market++;if(b){known+=n;estimate+=b.price*n}}
  $('sTypes').textContent=v.length+'種';$('sBoth').textContent=both+'種';$('sPriced').textContent=known+' / '+qty+'枚';$('sTotal').textContent=yen(estimate);
- $('summary').textContent='表示 '+v.length+'種類・'+qty+'枚 ／ 市場参考 '+market+'種 ／ 両店比較 '+both+'種 ／ 店舗価格のない枚数 '+(qty-known)+'枚';
+ const recent=v.filter(z=>z.market&&String(z.market.checked||'').startsWith('2026-12')).length;
+ $('summary').textContent='表示 '+v.length+'種類・'+qty+'枚 ／ 一般市場参考 '+market+'種（12月確認 '+recent+'種）／ 両店の過去価格あり '+both+'種 ／ 店舗価格のない枚数 '+(qty-known)+'枚';
  $('cards').innerHTML=v.length?v.map(cardHtml).join(''):'<div class="empty">条件に合うカードはありません</div>';
  $('tbody').innerHTML=v.length?v.map(tableRow).join(''):'<tr><td colspan="8">条件に合うカードはありません</td></tr>';
 }
