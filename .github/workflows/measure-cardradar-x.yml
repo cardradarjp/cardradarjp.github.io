@@ -1,0 +1,50 @@
+name: Measure CardRadar X candidates
+
+on:
+  workflow_dispatch:
+    inputs:
+      scope:
+        description: 'pilot: 3 accounts; all: configured stores'
+        type: choice
+        options: [pilot, all]
+        default: pilot
+      rule:
+        description: 'wide: more coverage; focused: fewer candidates'
+        type: choice
+        options: [wide, focused]
+        default: wide
+      live:
+        description: 'Send billable X Counts requests (off = free dry run)'
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: cardradar-x-count
+  cancel-in-progress: false
+
+jobs:
+  counts:
+    if: github.repository == 'cardradarjp/cardradarjp.github.io' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@b4ffde65f46336ab88eb53be808477a3936bae11
+        with:
+          persist-credentials: false
+      - name: Verify and show the query plan
+        env:
+          SCOPE: ${{ inputs.scope }}
+          RULE: ${{ inputs.rule }}
+        run: |
+          python3 -m unittest discover -s tools -p test_cardradar_x_counts.py -v
+          python3 tools/cardradar_x_counts.py --scope "$SCOPE" --rule "$RULE"
+      - name: Read X candidate counts only
+        if: inputs.live
+        env:
+          SCOPE: ${{ inputs.scope }}
+          RULE: ${{ inputs.rule }}
+          CARDRADAR_X_BEARER_TOKEN: ${{ secrets.CARDRADAR_X_BEARER_TOKEN }}
+        run: python3 tools/cardradar_x_counts.py --scope "$SCOPE" --rule "$RULE" --live
