@@ -1,0 +1,83 @@
+name: CardRadar single media metadata pilot
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/cardradar-pilot-one-media-once.yml']
+permissions:
+  contents: read
+jobs:
+  preview:
+    if: github.repository == 'cardradarjp/cardradarjp.github.io' && github.run_attempt == 1 && github.event.head_commit.message == 'Verify one fresh CardRadar post and its attached photo dimensions'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@b4ffde65f46336ab88eb53be808477a3936bae11
+        with:
+          persist-credentials: false
+          ref: '9f7496a3a52cd994449933546e5e574e7bb9e9bb'
+      - name: Read one post and test its aspect ratios in the old UI
+        env:
+          CARDRADAR_X_BEARER_TOKEN: ${{ secrets.CARDRADAR_X_BEARER_TOKEN }}
+        run: |
+          PYTHONPATH=tools python3 - <<'PY'
+          from tempfile import TemporaryDirectory
+          from pathlib import Path
+          from urllib.parse import urlencode, urlsplit
+          from urllib.request import Request, build_opener
+          from urllib.error import HTTPError, URLError
+          import json, os
+          
+          from run_cardradar_x_refresh import NoRedirect, run
+          
+          post_id = '2134634963639189618'
+          token = os.getenv('CARDRADAR_X_BEARER_TOKEN','').strip()
+          if not token:
+              raise SystemExit('Missing X token; no request made.')
+          params = urlencode({'tweet.fields':'created_at,author_id,attachments',
+                              'expansions':'attachments.media_keys',
+                              'media.fields':'media_key,type,width,height,url'})
+          request = Request('https://api.x.com/2/tweets/' + post_id + '?' + params,
+                            headers={'Authorization':'Bearer ' + token})
+          try:
+              with build_opener(NoRedirect()).open(request,timeout=25) as response:
+                  payload = json.load(response)
+          except HTTPError as error:
+              raise SystemExit(f'One X Post lookup returned HTTP {error.code}; no retry.') from None
+          except URLError:
+              raise SystemExit('X API unreachable; no retry.') from None
+          post = payload.get('data') or {}
+          if payload.get('errors') or post.get('id') != post_id or not post.get('author_id'):
+              raise SystemExit('X did not return the expected public Post.')
+          keys = (post.get('attachments') or {}).get('media_keys', [])
+          photos = {m['media_key']:m for m in payload.get('includes',{}).get('media',[]) if m.get('type')=='photo'}
+          rows = []
+          for k in keys:
+              if k not in photos:
+                  continue
+              m = photos[k]
+              w,h = m.get('width'), m.get('height')
+              if type(w) is not int or type(h) is not int or not (1<=w<=16000 and 1<=h<=16000):
+                  raise SystemExit('X did not include usable Photo dimensions.')
+              u = urlsplit(m.get('url',''))
+              rows.append((k,w,h,(u.scheme,u.netloc)==('https','pbs.twimg.com')))
+          if not rows:
+              raise SystemExit('No attached Photo found; no image was fetched.')
+          with TemporaryDirectory() as folder:
+              folder=Path(folder)
+              lookup,files={},{}
+              for i,(key,w,h,_) in enumerate(rows):
+                  asset=f'assets/demo-ratio-{i}.svg'
+                  placeholder=folder/f'ratio-{i}.svg'
+                  placeholder.write_text(f'<svg xmlns="http://www.w3.org/2000/svg" width="{w}" height="{h}" viewBox="0 0 {w} {h}"><rect width="{w}" height="{h}" fill="#354554"/></svg>')
+                  lookup[key]=asset
+                  files[asset]=placeholder
+              combined={'data':[post],'includes':{'users':[{'id':post['author_id'],'username':'ds_nipponbashi2'}],'media':list(photos.values())}}
+              out=folder/'build'
+              stats=run({'rows':[],'cursors':{}},{'ds_nipponbashi2':[combined]},out,lookup,files)
+              html=(out/'site'/'osaka-nihonbashi.html').read_text(encoding='utf-8')
+              assert stats['added_images']==1 and all(asset in html for asset in lookup.values())
+              print('CardRadar media preview verification: '+json.dumps({
+                  'id':post_id, 'date':post['created_at'], 'photos':[{'w':w,'h':h,'x_media_url_available':u} for _,w,h,u in rows],
+                  'matched_assets':len(lookup),'old_ui_generated':True,'external_image_files_downloaded':False,'site_published':False,
+              },ensure_ascii=False))
+          PY
