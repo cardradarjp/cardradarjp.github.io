@@ -1,0 +1,62 @@
+name: CardRadar single 24h pilot
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/cardradar-pilot-24h-once.yml']
+permissions:
+  contents: read
+concurrency:
+  group: cardradar-24h-pilot-once
+  cancel-in-progress: false
+jobs:
+  preview:
+    if: github.repository == 'cardradarjp/cardradarjp.github.io' && github.run_attempt == 1 && github.event.head_commit.message == 'Run one read-only 24-hour CardRadar pilot'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@b4ffde65f46336ab88eb53be808477a3936bae11
+        with:
+          persist-credentials: false
+          ref: '9f7496a3a52cd994449933546e5e574e7bb9e9bb'
+      - name: Stage the legacy site using the last 24 hours only
+        env:
+          CARDRADAR_X_BEARER_TOKEN: ${{ secrets.CARDRADAR_X_BEARER_TOKEN }}
+        run: |
+          PYTHONPATH=tools python3 - <<'PY'
+          from collections import Counter
+          from datetime import datetime,timedelta,timezone
+          import json, os
+          from pathlib import Path
+          from tempfile import TemporaryDirectory
+          from run_cardradar_x_refresh import PILOT, STAMP, fetch_pilot, request_json, run
+          
+          now = datetime.now(timezone.utc)
+          start = now - timedelta(hours=24)
+          state = {'rows':json.loads(Path('data.json').read_text(encoding='utf-8')),
+                   'cursors':{}, 'start_at':start.strftime(STAMP)}
+          token = os.getenv('CARDRADAR_X_BEARER_TOKEN', '').strip()
+          
+          def post_only(opener, token, params):
+              params = params.copy()
+              params.pop('expansions', None)
+              params.pop('media.fields', None)
+              return request_json(opener, token, params)
+          
+          batch = fetch_pilot(state, token, max_pages=1, now=now, request_fn=post_only)
+          with TemporaryDirectory() as temp:
+              out = Path(temp)/'output'
+              stats = run(state, batch, out)
+              snapshot = json.loads((out/'snapshot.json').read_text())
+              raw = {a:sum(len(page.get('data', [])) for page in batch[a]) for a in PILOT}
+              accepted = Counter(x['x_account'] for x in snapshot['link_only'])
+              media_marked = sum(bool((p.get('attachments') or {}).get('media_keys'))
+                                 for pages in batch.values() for page in pages for p in page.get('data', []))
+              newest = sorted(snapshot['link_only'], key=lambda p:p['posted_at'],reverse=True)
+              result = {'start_at_utc':state['start_at'], 'end_at_utc':(now-timedelta(seconds=15)).strftime(STAMP),
+                        'stored_source_posts':raw, 'accepted_link_posts':dict(accepted),
+                        'photo_candidates_without_fetching_media':media_marked,
+                        'archive_preserved':snapshot['rows']==state['rows'],
+                        'generated_legacy_area_page':(out/'site'/'osaka-nihonbashi.html').exists(),
+                        'newest_permalink':newest[0]['tweet_url'] if newest else None, 'site_published':False}
+              print('CardRadar 24-hour pilot result: ' + json.dumps(result,ensure_ascii=False))
+          PY
