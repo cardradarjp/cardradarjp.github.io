@@ -1,0 +1,43 @@
+name: CardRadar one local full-image test
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/cardradar-legacy-live-test-once.yml']
+permissions:
+  contents: read
+jobs:
+  single:
+    if: github.repository == 'cardradarjp/cardradarjp.github.io' && github.run_attempt == 1 && github.event.head_commit.message == 'Prepare one temporary local CardRadar full-image test'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Read one Post and return the encrypted private preview response
+        env:
+          CARDRADAR_X_BEARER_TOKEN: ${{ secrets.CARDRADAR_X_BEARER_TOKEN }}
+        run: |
+          set -eu
+          umask 077
+          printf '%s' 'LS0tLS1CRUdJTiBDRVJUSUZJQ0FURS0tLS0tCk1JSURKVENDQWcyZ0F3SUJBZ0lVUEM4TWZRcXNHMUN6SFlGU0dReGhqZTFvZkhvd0RRWUpLb1pJaHZjTkFRRUwKQlFBd0lqRWdNQjRHQTFVRUF3d1hRMkZ5WkZKaFpHRnlJR3h2WTJGc0lIQnlaWFpwWlhjd0hoY05Nall4TWpJdwpNVGMxTWpFeldoY05Nall4TWpJeE1UYzFNakV6V2pBaU1TQXdIZ1lEVlFRRERCZERZWEprVW1Ga1lYSWdiRzlqCllXd2djSEpsZG1sbGR6Q0NBU0l3RFFZSktvWklodmNOQVFFQkJRQURnZ0VQQURDQ0FRb0NnZ0VCQU5lUmFtek8KSUY2SnU1SExwbVpIYlBGajIzckdCQ25PcGlsZUsvZFlxYVZKK1RvVTV3cXRvNGlsSDBKYkYxajVrNjNFK1k0UwpzQnI1YmQxWE9iRXUxNEVndm1CL1JpRTVnYjAwbmI0RFMyTDhJbHNmanpCZTU4OFB6QlU2MjVQNVpUcEgyZi9wCkRNL3FSM1gwNTY0SGxkSmxFVFJQSW9lRG5kNGlhNWk4ay9xVXJETUk0U3JwSkJSSG1CQXBBcll4UCtEYmVxcUkKZDlkNFVWa3JMM2VyNkhPMDNWQTJEV0pDb1Bvc2FtbWJud1loellKcmtsNWg5L3J3SlVTOUtFZFhPNUg1dWU5dAo3WjNKTmdVZ01qeEZBd2tKYzk3Z1BvenhEeFBmOFpEZHdVeFN0VHpkZjZ2T2gvaGNvTWcyM21qdzRJZC8wM3JnClJZN055WUMxZXMwUXcwTUNBd0VBQWFOVE1GRXdIUVlEVlIwT0JCWUVGQktmNEkzTENPMlg3RXU1eXI1a0Q2YTEKclJhb01COEdBMVVkSXdRWU1CYUFGQktmNEkzTENPMlg3RXU1eXI1a0Q2YTFyUmFvTUE4R0ExVWRFd0VCL3dRRgpNQU1CQWY4d0RRWUpLb1pJaHZjTkFRRUxCUUFEZ2dFQkFFQk1reTY5ajdVdE1wT25LZ2cwWW9nVFBIR1l4RVdyCmNJWElTZkVURTdhWWlSWGQ3Y1ZoMHhGeFFGTFNNY2VXWFd4VXVsL2p4MkNZVk50bUpVaTNxMndoSXE3R1FZNTcKMzZHRG43QlJKMHRJb0xBa1E0eFl3Rkw5OUFkNHdReTdqOVptditucjhZOWpmRlN6Z0Vad2l0cnJEMFRieDdZawpvYjJMeWJqRzFtanhDbERpQlFrVWZGVFRENDVlL1BGWERXZ0NJS0xVRDk4bUlHcFZNbDlvSjl2K2EvWG41QzlnCldQajhNUGNwcGZNZUZ4SjBXUkVCcWVSRy94elBNcUtIbUdGSmZJem5LeVBxbjJTNVhlUmVjdFJGTlFMWmZYZ00KUjhQSDJkRTYyQm9CWkJkOHRjWk84OWZ6K0hBT2loK0Y2TUpISWFQRlVmRFVNUFpsQXdEMldvQT0KLS0tLS1FTkQgQ0VSVElGSUNBVEUtLS0tLQo=' | base64 -d > "$RUNNER_TEMP/local-preview-cert.pem"
+          python3 - <<'PY'
+          import json, os
+          from urllib.parse import urlencode
+          from urllib.request import HTTPRedirectHandler, Request, build_opener
+          from urllib.error import HTTPError, URLError
+          class NoRedirect(HTTPRedirectHandler):
+              def redirect_request(self,*args,**kwargs):return None
+          token=os.getenv('CARDRADAR_X_BEARER_TOKEN','').strip()
+          if not token:raise SystemExit('No X token')
+          ident='2134634963639189618'
+          params=urlencode({'tweet.fields':'author_id,created_at,attachments,note_tweet,entities','expansions':'author_id,attachments.media_keys','media.fields':'type,width,height,url','user.fields':'username,name,profile_image_url'})
+          req=Request('https://api.x.com/2/tweets/'+ident+'?'+params,headers={'Authorization':'Bearer '+token})
+          try:
+              with build_opener(NoRedirect()).open(req,timeout=25) as resp:data=json.load(resp)
+          except HTTPError as error:raise SystemExit(f'X API HTTP {error.code}; no retry') from None
+          except URLError:raise SystemExit('X API unavailable; no retry') from None
+          if data.get('errors') or (data.get('data') or {}).get('id')!=ident:
+              raise SystemExit('No valid X response; no preview data')
+          with open(os.path.join(os.environ['RUNNER_TEMP'],'response.json'),'w',encoding='utf8') as f:json.dump(data,f,ensure_ascii=False)
+          PY
+          openssl cms -encrypt -binary -aes-256-gcm -outform DER -recip "$RUNNER_TEMP/local-preview-cert.pem" -keyopt rsa_padding_mode:oaep -keyopt rsa_oaep_md:sha256 -in "$RUNNER_TEMP/response.json" -out "$RUNNER_TEMP/response.cms"
+          rm "$RUNNER_TEMP/response.json"
+          base64 -w0 "$RUNNER_TEMP/response.cms" | fold -w 128 | sed 's/^/CARD_PREVIEW_PART:/'
