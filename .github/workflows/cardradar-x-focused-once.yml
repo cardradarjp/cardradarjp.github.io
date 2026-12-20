@@ -1,0 +1,23 @@
+name: CardRadar X focused counts
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/cardradar-x-focused-once.yml']
+permissions:
+  contents: read
+concurrency:
+  group: cardradar-focused-count-20261221
+  cancel-in-progress: false
+jobs:
+  count:
+    if: github.repository == 'cardradarjp/cardradarjp.github.io' && github.run_attempt == 1 && github.event.head_commit.message == 'Measure X candidate volume using CardRadar focused filters'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@b4ffde65f46336ab88eb53be808477a3936bae11
+        with:
+          persist-credentials: false
+      - name: Count all configured accounts with the focused filter
+        env:
+          CARDRADAR_X_BEARER_TOKEN: ${{ secrets.CARDRADAR_X_BEARER_TOKEN }}
+        run: python3 tools/cardradar_x_counts.py --scope all --rule focused --live
