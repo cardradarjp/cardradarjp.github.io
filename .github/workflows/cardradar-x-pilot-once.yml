@@ -1,0 +1,27 @@
+name: CardRadar candidate volume first funded measurement
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/cardradar-x-pilot-once.yml']
+permissions:
+  contents: read
+concurrency:
+  group: cardradar-funded-measurement-20261221
+  cancel-in-progress: false
+jobs:
+  count:
+    if: github.repository == 'cardradarjp/cardradarjp.github.io' && github.run_attempt == 1 && github.event.head_commit.message == 'Measure CardRadar pilot and total candidate counts after funding'
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@b4ffde65f46336ab88eb53be808477a3936bae11
+        with:
+          persist-credentials: false
+      - name: Count 3 pilot accounts
+        env:
+          CARDRADAR_X_BEARER_TOKEN: ${{ secrets.CARDRADAR_X_BEARER_TOKEN }}
+        run: python3 tools/cardradar_x_counts.py --scope pilot --rule wide --live
+      - name: Count all configured accounts after pilot passes
+        env:
+          CARDRADAR_X_BEARER_TOKEN: ${{ secrets.CARDRADAR_X_BEARER_TOKEN }}
+        run: python3 tools/cardradar_x_counts.py --scope all --rule wide --live
