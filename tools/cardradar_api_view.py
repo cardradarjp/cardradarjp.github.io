@@ -10,6 +10,7 @@ from urllib.parse import urlsplit
 ID = re.compile(r'[1-9][0-9]{0,19}\Z')
 ACCOUNT = re.compile(r'[a-z0-9_]{1,15}\Z', re.IGNORECASE)
 ASSET = re.compile(r'assets/demo-[a-z0-9-]+\.svg\Z')
+LOCAL_ASSET = re.compile(r'assets/approved/[a-z0-9][a-z0-9_.-]*\.(?:png|jpg|jpeg|webp)\Z')
 PHOTO = re.compile(r'/media/[A-Za-z0-9_-]+\.(?:jpg|jpeg|png|webp)\Z', re.IGNORECASE)
 STAMP = re.compile(r'\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d+)?Z\Z')
 
@@ -21,7 +22,7 @@ class Converted:
     ignored: int
 
 
-def convert(payload, stores, normalize, keep, approve_photo=None, approved_demo_assets=None):
+def convert(payload, stores, normalize, keep, approve_photo=None, approved_demo_assets=None, local_assets=None):
     """Unapproved or unavailable photos yield a plain source link, not a blank image.
 
     `stores` maps lowercased X usernames to CardRadar source records.
@@ -35,6 +36,7 @@ def convert(payload, stores, normalize, keep, approve_photo=None, approved_demo_
                 for a in includes.get('users', [])}
     media = {m.get('media_key'): m for m in includes.get('media', [])}
     demo = approved_demo_assets or {}
+    local = local_assets or {}
     seen = set()
     result = Converted([], [], 0)
     for post in payload.get('data', []):
@@ -68,6 +70,10 @@ def convert(payload, stores, normalize, keep, approve_photo=None, approved_demo_
         for key in (post.get('attachments') or {}).get('media_keys', [])[:4]:
             m = media.get(key, {})
             if m.get('type') != 'photo':
+                continue
+            local_asset = local.get(key)
+            if isinstance(local_asset, str) and (LOCAL_ASSET.fullmatch(local_asset) or ASSET.fullmatch(local_asset)):
+                item['image_urls'].append(local_asset)
                 continue
             asset = demo.get(key)
             if asset and ASSET.fullmatch(asset):
