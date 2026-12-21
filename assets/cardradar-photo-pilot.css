@@ -219,3 +219,25 @@
   border:1px solid #535453;border-radius:6px;padding:3px 4px;background:#191b1c;
   color:#f4f2e9;color-scheme:dark;font:inherit;font-size:13px;
 }
+
+/* Only replace a shop heading when a saved author identifies the branch. */
+#storeView .cr-has-author .store-group-header{display:none}
+:is(#storeView,#timelineView) .cr-compact-head .cr-pilot-attribution>.cr-pilot-profile{
+  grid-row:1;justify-self:start;max-width:100%;align-items:center;
+}
+:is(#storeView,#timelineView) .cr-pilot-attribution>.cr-x-logo{
+  width:22px;height:22px;align-self:start;object-fit:contain;
+}
+.cr-post-links{
+  grid-column:1/-1;display:flex;align-items:center;flex-wrap:wrap;gap:2px 8px;min-height:23px;
+}
+.cr-post-links .cr-stamp{color:inherit;text-decoration:none}
+:is(#storeView,#timelineView) .cr-post-links .cr-pilot-time{margin:0}
+:is(#storeView,#timelineView) .cr-tools select,
+#storeView .store-group[data-brand=dragonstar] .cr-tools select,
+#timelineView [data-cardradar-pilot] .cr-tools select{
+  -webkit-appearance:none;appearance:none;box-sizing:border-box;
+  text-align:center;text-align-last:center;padding-inline:15px;
+  background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 10 6'%3E%3Cpath d='M1 1l4 4 4-4' fill='none' stroke='%23ddd' stroke-width='1.4'/%3E%3C/svg%3E");
+  background-position:right 5px center;background-repeat:no-repeat;background-size:9px 6px;
+}
