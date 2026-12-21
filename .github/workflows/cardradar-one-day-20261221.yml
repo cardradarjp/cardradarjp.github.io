@@ -1,0 +1,104 @@
+name: CardRadar bounded 24-hour preview
+on:
+  push:
+    branches:
+      - cardradar-one-day-trial-20261221
+    paths:
+      - '.github/workflows/cardradar-one-day-20261221.yml'
+permissions: {}
+concurrency:
+  group: cardradar-one-day-trial-20261221
+  cancel-in-progress: false
+jobs:
+  trial:
+    if: ${{ github.event.before == '9f7496a3a52cd994449933546e5e574e7bb9e9bb' && github.run_attempt == '1' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - name: Read once and seal the owner-only data
+        shell: bash
+        env:
+          X_TOKEN: ${{ secrets.CARDRADAR_X_BEARER_TOKEN }}
+        run: |
+          umask 077
+          d="$RUNNER_TEMP/cardradar-owner"
+          mkdir "$d"
+          trap 'rm -f "$d/bundle.json.gz" "$d/cert.pem" "$d/cap-test"' EXIT
+          cat >"$d/cert.pem" <<'CERT'
+          -----BEGIN CERTIFICATE-----
+          MIIENzCCAp+gAwIBAgIUcFb7ewDyru5zMSqFi82EX8wSkYYwDQYJKoZIhvcNAQEL
+          BQAwKzEpMCcGA1UEAwwgQ2FyZFJhZGFyIGJvdW5kZWQgdHJpYWwgcmVjZWl2ZXIw
+          HhcNMjYxMjIxMDQ0MDIzWhcNMjYxMjIzMDQ0MDIzWjArMSkwJwYDVQQDDCBDYXJk
+          UmFkYXIgYm91bmRlZCB0cmlhbCByZWNlaXZlcjCCAaIwDQYJKoZIhvcNAQEBBQAD
+          ggGPADCCAYoCggGBAM/ge5UABv9/LKXQDyU2fsmh+1ou1Njh4E/os+CCDPyfHWAI
+          mjNlOudFPKJLGGyZNI1yW6L88Gz5iYUknKd3+BXCBTT5ga9VcLeD03SILHpfapvl
+          5xe07tTTozsbhazoT++KNvBvxkJFdJKkWQ+c4+EKWHI9OWAII1h1cxUNMRwCfd6J
+          4tSFYt2MmiTBtuJGUX0NzUuvX0FvusAlZBUbUDYqtjiIh5WgzC4NTdLXW3of4Ix8
+          cxJBuLAB6gIGmYEkuEChCcAFiLfLPPuhvmvAvHVQFWZTWabLrpEoks86d9M4pVsp
+          T9vhfre5oF/IFEmxXCDfCQDv+y+0+0Kfq7GndvS1MBpxJUkb/0rjRgoQcoErVCXv
+          0TVKhMaKIQ4b3MyPK7Hx5fSbaV0R1pc9oMfQ+lZwMqVi10GmxlpqaQxyYrBItgOi
+          DqBs9tuEjkO9hxQoc6a88x0MQ42Uhriw8TdtEAsCJ4e/NUjj9Z41xlWEe2lgAAoR
+          +DxBk9qtGFK4Bveg8QIDAQABo1MwUTAdBgNVHQ4EFgQUaO8KN8+EITOLM1Om+MWW
+          lc+6qWUwHwYDVR0jBBgwFoAUaO8KN8+EITOLM1Om+MWWlc+6qWUwDwYDVR0TAQH/
+          BAUwAwEB/zANBgkqhkiG9w0BAQsFAAOCAYEAARgWErSgtO3PdD11Y2fsoPNkHCUV
+          sdTGRxRa06Urw3vBVQe5RgK1L+qbAEIbcgN9U6YARVlXsX7ccNr0N/jwoLz4admA
+          v1oW4UdCyZq5SclMgWx3EDsoD2VFQl81+2dk4YZXE3ezBrVtEU7EFiI/fx1CiJ3d
+          NGtdFZdcwxywciGqnI/EF3bnjRRVGzf8BBz0KSodG9Hy72cMNovT5AH1A9o1h6Wq
+          Io/i1ZaTOVcvg/TvKhjgI2jU2aPdZRxJhlxiDR/6EKbs+KeKF0bgOwYJJC+L9ooe
+          rIxaSy7hMGKBYd6V+Wz+IcTfAH2plLp+puT+7uh/Cwc0p5lUWkDyOCjE0lAePHt/
+          waGbBpFFKQFF6t46XfNrSog4/PyszGZ8uwBSmO+oqwWliUl/7i+EYbcZPPS6RmJH
+          5swTfwWj5ghIl5gOkVIpFcrRpeXj7P8jcNQzaBnv+/j8f4S/vC+FlU2oXsUHsSKb
+          SgedQNjBJvHA9Bxf6KbTi/3u/86+d1wQBnVN
+          -----END CERTIFICATE-----
+          CERT
+          printf test | openssl cms -encrypt -binary -aes-256-gcm -outform DER -out "$d/cap-test" "$d/cert.pem"
+          python3 - <<'PY'
+          import base64, gzip, json, os, sys
+          from datetime import datetime, timedelta, timezone
+          from urllib.parse import urlencode
+          from urllib.request import build_opener, HTTPRedirectHandler, Request
+          from urllib.error import HTTPError, URLError
+          from pathlib import Path
+          class NoRedirect(HTTPRedirectHandler):
+              def redirect_request(self, *args, **kwargs):
+                  return None
+          token = os.environ.get("X_TOKEN", "").strip()
+          if not token:
+              sys.exit("No authorized X credential: no request made")
+          accounts = ("ds_nipponbashi", "ds_nipponbashi2", "ds_nipponbashi3")
+          end = datetime.now(timezone.utc).replace(microsecond=0)-timedelta(seconds=20)
+          fmt = "%Y-%m-%dT%H:%M:%SZ"
+          start = (end-timedelta(hours=24)).strftime(fmt)
+          stop = end.strftime(fmt)
+          query = "("+" OR ".join("from:"+a for a in accounts)+") (ポケカ OR ポケモンカード OR Pokemon) (買取 OR 買取表 OR WANTED OR 買取募集 OR 最低保証) has:images -is:retweet"
+          params = dict(query=query, max_results=30, sort_order="recency", start_time=start, end_time=stop,
+                        expansions="attachments.media_keys,author_id",
+                        **{"tweet.fields":"author_id,created_at,attachments,referenced_tweets,note_tweet",
+                           "media.fields":"type,url,width,height", "user.fields":"name,username,profile_image_url,protected"})
+          request = Request("https://api.x.com/2/tweets/search/recent?"+urlencode(params),
+                            headers={"Authorization":"Bearer "+token})
+          try:
+              with build_opener(NoRedirect()).open(request, timeout=25) as response:
+                  payload = json.load(response)
+          except HTTPError as e:
+              sys.exit(f"One X request returned HTTP {e.code}; no retry")
+          except Exception:
+              sys.exit("One X request did not return usable JSON; no retry")
+          if not isinstance(payload, dict):
+              sys.exit("One X request returned unexpected data; no retry")
+          posts = payload.get("data", [])
+          users = (payload.get("includes") or {}).get("users", [])
+          meta = payload.get("meta", {})
+          if (not isinstance(posts, list) or len(posts) > 30 or not isinstance(users, list) or len(users) > 3
+                  or not isinstance(meta, dict)):
+              sys.exit("One X request returned an unexpected response size; no retry")
+          bundle = {"start": start, "end": stop, "accounts": accounts, "payload": payload,
+                    "requests": 1, "incomplete": bool(meta.get("next_token") or payload.get("errors"))}
+          with gzip.open(Path(os.environ["RUNNER_TEMP"])/"cardradar-owner"/"bundle.json.gz", "wb") as out:
+              out.write(json.dumps(bundle, ensure_ascii=False, separators=(",", ":")).encode())
+          print(f"One X request finished: posts={len(posts)} users={len(users)} incomplete={bundle['incomplete']}")
+          PY
+          openssl cms -encrypt -binary -aes-256-gcm -in "$d/bundle.json.gz" -outform DER -out "$d/bundle.der" "$d/cert.pem"
+          rm -f "$d/bundle.json.gz"
+          base64 -w 1800 "$d/bundle.der" | awk '{printf "CRSEALED:%05d:%s\n", NR, $0}'
+          rm -f "$d/bundle.der"
