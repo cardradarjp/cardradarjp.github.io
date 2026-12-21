@@ -1,0 +1,140 @@
+.post-source-note{margin:.4rem 0;color:rgba(255,255,255,.8);font-size:13px}.post-source-note summary{cursor:pointer}
+.post-source-note .local-author{display:flex;gap:.5rem;align-items:center}.post-source-note .local-author small{display:block}.post-source-note .local-text{white-space:pre-wrap}.post-source-note .local-x{display:inline-block;margin:.3rem 0}
+
+.post-source-note{position:relative;margin:.65rem 0 0;padding:.7rem .8rem;border:1px solid rgba(224,220,202,.24);border-radius:10px;background:rgba(19,25,32,.85);color:#f1f3f5;font-size:.9375rem;line-height:1.45;overflow-wrap:anywhere}
+.post-source-note a{color:#c2e7fd;text-underline-offset:.14em}
+.post-source-note .local-post-source{position:relative}
+.post-source-note .local-author{position:relative;display:flex;gap:.55rem;align-items:center;width:max-content;max-width:calc(100% - 38px);text-decoration:none}
+.post-source-note .local-author img{border-radius:50%;object-fit:cover;flex:none}
+.post-source-note .local-author small{display:block;color:#bcc9d6;font-size:.875rem}
+.post-source-note .local-text{white-space:pre-wrap;margin:.6rem 0;font-size:inherit}
+.post-source-note .local-x{position:absolute;top:0;right:0;display:grid;place-items:center;width:32px;height:32px}
+.post-source-note .post-permalink:before{content:"";position:absolute;inset:-.65rem -.75rem}
+.post-source-note .local-author,.post-source-note .local-text a,.post-source-note .local-x,.post-source-note .view-on-x{position:relative;z-index:1}
+.post-source-note .local-x{position:absolute}
+
+.timeline-images.post-photo-rail {
+  display:flex;
+  flex-wrap:nowrap;
+  align-items:flex-start;
+  gap:7px;
+  min-width:0;
+  padding:2px 7px 9px;
+  overflow-x:auto;
+  overflow-y:hidden;
+  overscroll-behavior-x:contain;
+  scroll-snap-type:x mandatory;
+  scroll-padding-inline:7px;
+}
+.timeline-images.post-photo-rail > .timeline-image,
+[data-post-photo-rail] > .post-body-card {
+  flex:0 0 min(86vw, 430px);
+  width:min(86vw, 430px);
+  max-width:min(86vw, 430px);
+  min-width:0;
+  box-sizing:border-box;
+  scroll-snap-align:start;
+  scroll-snap-stop:always;
+}
+[data-post-photo-rail] > .post-body-card {
+  align-self:flex-start;
+  margin:0;
+  border-radius:15px;
+}
+[data-post-photo-rail] > .post-body-card:focus-visible {
+  outline:2px solid #c2e7fd;
+  outline-offset:-3px;
+}
+.post-body-label { margin:0 0 .55rem;color:#cbd8e4;font-size:.875rem;font-weight:650 }
+.post-source-shortcut { padding:3px 7px 6px; }
+.post-source-jump {
+  display:inline-flex;align-items:center;justify-content:center;min-height:44px;
+  padding:.35rem .8rem;border:1px solid rgba(224,220,202,.33);border-radius:8px;
+  background:rgba(30,35,44,.96);color:#e9f3fc;font:inherit;font-size:.875rem;cursor:pointer;
+}
+.post-source-jump:focus-visible { outline:2px solid #c2e7fd;outline-offset:2px; }
+.post-source-back { margin:.62rem 0 0; }
+
+/* Keep all text inside the scrollport even when the old image-card width peeks past it. */
+[data-post-photo-rail] > .post-body-card {
+  flex-basis:min(86vw,430px,100%);
+  width:min(86vw,430px,100%);
+  max-width:min(86vw,430px,100%);
+}
+.post-with-source-rail{min-width:0;max-width:100%}
+.post-with-source-rail .post-photo-rail > .timeline-image{
+  flex-basis:min(86vw,430px,100%);
+  width:min(86vw,430px,100%);
+  max-width:min(86vw,430px,100%);
+}
+
+/* A long text slide should not reserve vertical space while a photo is shown. */
+@media (max-width:600px) {
+  [data-post-photo-rail][data-fit-slide] {
+    align-items:flex-start;
+    box-sizing:border-box;
+    height:var(--cr-active-slide-height,auto);
+    overflow-y:hidden;
+    overflow-anchor:none;
+    scrollbar-width:none;
+  }
+  [data-post-photo-rail][data-fit-slide]::-webkit-scrollbar{display:none}
+}
+
+/* Long text stays inside its card rather than changing the photo rail's height. */
+[data-post-photo-rail]{align-items:flex-start}
+[data-post-photo-rail] .post-body-card.collapsible-post{max-height:var(--cr-photo-height,none);display:flex;flex-direction:column}
+[data-post-photo-rail] .post-body-card.collapsible-post .local-post-source{display:flex;flex-direction:column;align-items:flex-start;min-height:0;flex:1 1 auto}
+.collapsible-post .local-text{display:-webkit-box;-webkit-line-clamp:4;-webkit-box-orient:vertical;overflow:hidden;width:100%;position:relative;z-index:1}
+.collapsible-post.post-expanded .local-text{display:block;-webkit-line-clamp:unset;overflow-y:auto;min-height:0;overscroll-behavior-y:contain}
+.collapsible-post .local-author,.collapsible-post .view-on-x,.collapsible-post .post-permalink{flex:none}
+.collapsible-post .post-source-expand{position:relative;z-index:1;flex:none;margin:0 0 .25rem}
+.collapsible-post .post-source-expand[hidden]{display:none}
+.post-body-card .post-source-back{align-self:flex-start;flex:none}
+
+/* Optional tall split previews can scroll within their own slide. */
+.post-photo-rail > .timeline-image.is-landscape:not(.landscape-mode-original){
+  max-height:var(--cr-first-photo-height,none);
+  overflow-y:auto;
+  overscroll-behavior-y:contain;
+}
+
+/* Keep the post beside the photos; use the available height rather than a four-line cap. */
+.collapsible-post .local-text{line-height:1.45;flex:none;-webkit-line-clamp:var(--cr-text-lines,4)}
+.collapsible-post.post-expanded .local-text{flex:0 1 auto}
+.collapsible-post .post-permalink:before{content:none}
+
+.modal-toolbar {display:flex;align-items:center;justify-content:space-between;gap:8px}
+.modal-zoom-toggle {
+  min-height:44px;padding:.35rem .75rem;border:1px solid #6d7379;
+  border-radius:8px;background:#23282f;color:#f1f5f9;font:inherit;cursor:pointer;
+}
+.modal-zoom-toggle[hidden]{display:none}
+.modal.tapped-photo-viewer .modal-image-wrap {
+  max-height: min(70svh, 920px);
+  overscroll-behavior:contain;
+  touch-action:pan-x pan-y pinch-zoom;
+}
+.modal.tapped-photo-viewer .modal-image-wrap > .modal-image {
+  display:block !important;width:100%;max-width:none;height:auto;object-fit:contain;
+}
+.modal.tapped-photo-viewer .modal-image-wrap > :is(.landscape-split,.landscape-mode-switch,.landscape-hint) {
+  display:none !important;
+}
+.modal.tapped-photo-viewer.tapped-photo-zoomed .modal-image-wrap > .modal-image {width:200%}
+@media(max-width:600px){
+  .modal.tapped-photo-viewer{padding:8px}
+  .modal.tapped-photo-viewer .modal-inner{padding:8px}
+}
+
+.post-body-card[hidden], .post-source-shortcut button[hidden] {display:none !important}
+.post-source-shortcut:has(button[hidden]) {display:none}
+.cr-offline-pilot {margin:12px auto;padding:.6rem .9rem;border:1px solid #84673a;border-radius:8px;background:#211a0e;color:#fff2d5;font-size:.9375rem}
+
+.offline-fixture-viewer :is(#timelineModalTweetLink,#modalTweetLink,button[onclick="loadTweetEmbed()"]){display:none !important}
+
+/* Show X attribution with photos, not just on the source slide. */
+.cr-pilot-attribution{display:flex;align-items:center;gap:6px;min-height:26px;font-size:12px;padding:3px 7px 5px;line-height:1.25;color:inherit}
+.cr-pilot-attribution>a:first-child{display:flex;align-items:center;gap:5px;min-width:0;color:inherit}
+.cr-pilot-attribution span{overflow-wrap:anywhere}.cr-pilot-attribution img{display:block;width:19px;height:19px;object-fit:contain}
+.cr-pilot-attribution>a:first-child img{border-radius:50%}.cr-pilot-attribution>a:last-child{margin-left:auto;flex:none}

@@ -128,3 +128,10 @@
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', integrate, {once:true});
   else integrate();
 })();
+
+/* Load the separately verified photo-only rollout on the area page. */
+if (location.pathname === '/osaka-nihonbashi.html') {
+  const cardRadarPhotoPilot = document.createElement('script');
+  cardRadarPhotoPilot.src = '/assets/cardradar-photo-osaka-nihonbashi.js?v=1';
+  document.head.append(cardRadarPhotoPilot);
+}
