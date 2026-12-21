@@ -128,36 +128,3 @@
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', integrate, {once:true});
   else integrate();
 })();
-
-/* CardRadar: links only. No embeds or copied post contents. */
-(() => {
-  if (location.pathname !== '/osaka-nihonbashi.html') return;
-  const near = document.querySelector('.hero > .updated');
-  if (!near || !document.getElementById('timelineView') || document.getElementById('recent-buyback-links')) return;
-
-  const entries = [["2134891692880691463","日本橋2号店","12/21 15:00"],["2134876616014635253","日本橋2号店","12/21 14:00"],["2134862050702598402","日本橋2号店","12/21 13:02"],["2134816203449274461","日本橋2号店","12/21 10:00"],["2134816198617346493","日本橋2号店","12/21 10:00"],["2134634963639189618","日本橋2号店","12/20 22:00"],["2134604889896476943","日本橋2号店","12/20 20:00"],["2134574577426510181","日本橋2号店","12/20 18:00"],["2134529308844495092","日本橋2号店","12/20 15:00"],["2134523104487436711","日本橋3号店","12/20 14:35"],["2134514169894326680","日本橋2号店","12/20 14:00"]];
-  const section = document.createElement('details');
-  section.id = 'recent-buyback-links';
-  section.style.cssText = 'margin:12px 0 4px;text-align:left;font-size:14px;color:inherit;max-width:460px';
-  const toggle = document.createElement('summary');
-  toggle.style.cssText = 'cursor:pointer;padding:10px 0;min-height:44px;box-sizing:border-box;font-weight:700';
-  toggle.textContent = 'ドラスタの新着買取表（Xで見る・' + entries.length + '件）';
-  section.append(toggle);
-  const note = document.createElement('p');
-  note.textContent = '買取表の写真と本文は、リンク先の元投稿で確認できます。';
-  note.style.cssText = 'margin:0 0 4px;line-height:1.5';
-  section.append(note);
-  const list = document.createElement('ul');
-  list.style.cssText = 'list-style:none;margin:0;padding:0';
-  for (const [id, store, date] of entries) {
-    const li = document.createElement('li');
-    const a = document.createElement('a');
-    a.href = 'https://x.com/i/web/status/' + id;
-    a.textContent = date + '　' + store + ' の元投稿';
-    a.style.cssText = 'display:flex;align-items:center;min-height:44px;text-decoration:underline;color:inherit';
-    li.append(a);
-    list.append(li);
-  }
-  section.append(list);
-  near.after(section);
-})();
