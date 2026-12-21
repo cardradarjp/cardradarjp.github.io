@@ -1,24 +1,32 @@
-﻿# AGENTS.md
+# CardRadar 開発ルール
 
-## Project
-CardRadar is a web tool for collecting and displaying Pokemon card buylist posts from X/Twitter.
+CardRadar は X のポケモンカード買取投稿を閲覧する Web サイト。対象リポジトリは `cardradarjp/cardradarjp.github.io`。公開中の大阪・日本橋ページは `/osaka-nihonbashi.html`。
 
-## Current UI direction
-- Make the main experience timeline-based.
-- Keep the store list simple.
-- Store list should mainly show store name and latest update date.
-- Do not use thumbnails as the main UI.
-- Keep the search/header area compact.
-- Show the search bar only when useful, such as while scrolling.
-- Keep the hamburger menu idea.
-- Do not add X/Twitter account icons for now.
-- Design should support future regions beyond Osaka/Nipponbashi.
-- Avoid forcing users to select Osaka -> Nipponbashi every time.
+## 作業の入口
 
-## Development rules
-- Make small, safe changes.
-- Explain files before editing them.
-- Preserve existing features unless removal is clearly justified.
-- Keep the UI mobile-friendly.
-- Use Japanese labels where appropriate.
-- After changes, summarize modified files and how to test.
+- 要件・UI仕様は ChatGPT で整理し、確定した画面仕様は [docs/UI_SPEC.md](docs/UI_SPEC.md) に反映する。
+- 個別の開発依頼は GitHub Issue で管理する。Codex は指定された Issue とこのファイル、関連する仕様を読み、Issue の目的・対象範囲・合格条件に沿って実装する。必要な情報はリポジトリを調べ、判断に必要な不足だけを確認する。
+- 開発Issueのタイトルは `[開発] 内容`。本文は「目的／変更範囲／参照仕様／合格条件／対象外」を簡潔に記載する。調査結果・検証結果・PRを同じIssueに記録し、仕様を変更する場合はユーザーの合意を得て仕様書も更新する。
+- 既存の機能を維持し、小さく安全な差分にする。編集前に対象ファイルと変更方針を示す。モバイルを優先し、適切な日本語ラベルを使う。
+
+## ブランチと公開
+
+- 着手時に `main` と既存の作業ブランチ・PRを確認する。開発は原則として Issue ごとの `dev/issue-番号-短い名前` などのブランチで行う。既存の作業は再利用し、無関係な変更は混ぜない。
+- 開発で `main` を直接編集・push しない。作業ブランチで実装・検証してPRを用意する。本番への反映（マージ、公開、デプロイ）はユーザーの明示的な承認後に行う。実装依頼・検証依頼・PR作成依頼は公開承認に含めない。
+- 検証したコミットと公開候補を一致させる。承認後に差分が変わる場合は影響範囲を再検証し、公開前に知らせる。PRとIssueに対応するコミットを記録し、本番確認後に開発Issueを閉じる。
+- 上記は開発変更のルール。既存の手動買取表登録や稼働中の自動処理の動作・権限を変更しない。
+
+## 確認と報告
+
+- 新しい独立した確認サイトや作り直しは原則不要。作業ブランチの実際のHTML・CSS・JSを使用したローカル/アクセス制限付きテスト版で確認する。
+- UIだけの修正では、既存の保存データを使う。必要な場合のみ作業ブランチで `python -m py_compile test.py` と `python test.py --rebuild-html` を実行する。再生成されるHTMLの差分と既存の追加スクリプトの読み込みを確認し、不要な再生成差分は含めない。通常の `python test.py` は取得処理を行うためUI検証では実行しない。READMEの通常更新手順は既存運用用であり、開発作業ではこのファイルのブランチ・公開ルールを優先する。
+- UI変更は関連するタブ・表示状態と複数の実投稿で検証する。同じ投稿ID、写真番号、分割モード、表示領域、画像読み込み状態で比較する。ブラウザの幅指定による確認とiPhone実機の確認を区別する。
+- 報告には起点と検証したコミットSHA、変更ファイル、テスト版の確認方法、結果、比較画像（UI変更時）、再現しない・未確認の項目を含める。実機未確認の不具合を修正完了と断定しない。再依頼時は既存Issue・PR・検証記録から続ける。
+
+## 既存の買取表登録・Actionsの保護
+
+- 買取表登録用の `[CardRadar登録]`、`[CardRadar一括登録]` タイトルは開発Issueに使用しない。登録の書式・既存登録Issue・iPhoneからの登録手順は維持する。
+- 登録用 `.github/workflows/process-manual-post.yml` はこれら2つのタイトルで始まるIssueを処理する。既存登録用の専用処理と開発Issueは分離する。
+- 個別の開発依頼の対象に明記されていない限り、`.github/workflows/`、Actionsの有効/無効、公開設定、Secrets、収集処理を変更しない。Actionsの手動実行や停止済み取得処理の再開、追加の有料API呼び出しはユーザーの承認なしに行わない。
+- `data.json`、`data.backup.json`、`manual_posts.json` などの既存保存データは、明示されたデータ変更の範囲以外で削除・巻き戻し・上書きしない。UI変更で掲載対象や他店の投稿を変えない。店舗追加、取得・データ更新、UI修正は独立した変更として扱う。
+- リポジトリは公開されているため、認証情報、非公開の確認サイトURL、個人情報、非公開API応答をIssue・コミット・PRに書かない。公開用リポジトリに置ける仕様と検証用識別子を使う。
