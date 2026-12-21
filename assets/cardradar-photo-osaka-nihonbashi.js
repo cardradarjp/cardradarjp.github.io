@@ -35,7 +35,7 @@ function mount() {
     }
     stores.push({s,group,rail,addition});
   }
-  const css=document.createElement('link');css.rel='stylesheet';css.href='/assets/cardradar-photo-pilot.css?v=4';
+  const css=document.createElement('link');css.rel='stylesheet';css.href='/assets/cardradar-photo-pilot.css?v=5';
   css.addEventListener('load',()=>{
     Object.assign(keys,data.media);
     timeline.prepend(art);
