@@ -63,6 +63,7 @@
     '.cr-compact-head .cr-pilot-name small{font-size:.69rem;display:block;opacity:.82}'+
     '.cr-compact-head .cr-pilot-time{display:flex;align-items:center;gap:5px;white-space:nowrap;padding:6px 0 6px 4px;font-size:.73rem;text-decoration:none}'+
     '.cr-compact-head .cr-pilot-time img{width:14px;height:14px;flex:none}';
+  headerStyle.textContent+='.cr-store-source-head{margin-bottom:.3rem}';
   document.head.append(headerStyle);
   const dateFormat=new Intl.DateTimeFormat('ja-JP',{timeZone:'Asia/Tokyo',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',hourCycle:'h23'});
   const allSourceCards=Array.from(document.querySelectorAll('.post-body-card[data-cr-source]'));
@@ -85,8 +86,21 @@
     head.replaceChildren(row);
   }
   for(const post of newTimeline)compactHeader(post.querySelector('.timeline-head'),post.dataset.cardradarPilot);
-  if(area)for(const card of document.querySelectorAll('.store-group[data-brand=dragonstar] .store-post-card[data-cr-source]'))
-    compactHeader(card.querySelector('.store-post-meta'),card.dataset.crSource);
+  // Use the reviewed single-line photo metadata. Show X attribution once with
+  // the active post below the group, not above every photo and generated slice.
+  const storeHeaders=new Map();
+  if(area)for(const card of document.querySelectorAll('.store-group[data-brand=dragonstar] .store-post-card[data-cr-source]')){
+    const meta=card.querySelector('.store-post-meta');
+    const row=meta?.querySelector(':scope > .cr-pilot-attribution');
+    if(!row)continue;
+    row.remove();
+    if(storeHeaders.has(card.dataset.crSource))continue;
+    const holder=document.createElement('div');
+    holder.className='cr-store-source-head';
+    holder.append(row);
+    compactHeader(holder,card.dataset.crSource);
+    storeHeaders.set(card.dataset.crSource,holder);
+  }
   for(const rail of document.querySelectorAll('[data-post-photo-rail]')){
     const sourceCards=Array.from(rail.querySelectorAll(':scope > .post-body-card'));
     if(!sourceCards.length)continue;
@@ -133,7 +147,8 @@
       if(current!==id){
         current=id;
         setOpen(false);
-        box.replaceChildren(text,more);
+        const header=grouped?storeHeaders.get(id):null;
+        box.replaceChildren(...(header?[header,text,more]:[text,more]));
         more.setAttribute('aria-controls',text.id);
       }
       if(!box.classList.contains('cr-source-open'))more.hidden=text.scrollHeight<=text.clientHeight+1;
