@@ -242,7 +242,7 @@ function renderStoreLandscapeRailSlices(target, mode, sourceUrl, slices) {
     clone.innerHTML = `
       <div class="store-post-meta">${baseMeta} / ${slice.label}</div>
       <div class="store-image-item" data-brand-id="${target.dataset.brandId || ""}" data-shop-slug="${target.dataset.shopSlug || ""}">
-        <div class="timeline-image store-post-image store-table-slice-image is-landscape ${modeClass}" role="button" tabindex="0" onclick="${target.getAttribute("onclick") || ""}" onkeydown="${target.getAttribute("onkeydown") || ""}">
+        <div class="timeline-image store-post-image store-table-slice-image is-landscape ${modeClass}" aria-label="買取表の分割画像" style="cursor:default">
           <div class="landscape-split store-view-landscape-split">
             ${makeStoreLandscapeSliceHtml(sourceUrl, slice.label, slice.className)}
           </div>
@@ -274,7 +274,7 @@ function renderStoreTableRailSlices(target, grid, ratio, sourceUrl, slices) {
     clone.innerHTML = `
       <div class="store-post-meta">${baseMeta} / 表${slice.index} / ${slices.length}</div>
       <div class="store-image-item" data-brand-id="${target.dataset.brandId || ""}" data-shop-slug="${target.dataset.shopSlug || ""}">
-        <div class="timeline-image store-post-image store-table-slice-image is-landscape landscape-mode-table" role="button" tabindex="0" onclick="${target.getAttribute("onclick") || ""}" onkeydown="${target.getAttribute("onkeydown") || ""}">
+        <div class="timeline-image store-post-image store-table-slice-image is-landscape landscape-mode-table" aria-label="買取表の分割画像" style="cursor:default">
           <div class="landscape-split store-view-landscape-split ${grid.className}">
             ${makeStoreTableSliceHtml(sourceUrl, grid, ratio, slice.index, slice.x, slice.y)}
           </div>
@@ -382,26 +382,21 @@ function renderLandscapeView(target, img) {
   if (isStoreViewImage) renderStoreLandscapeRailSlices(target, "half", sourceUrl, halfSlices);
 }
 
-function setupTappedPhotoZoom(id, postUrl){
-  const modal=document.getElementById(id);
-  const useZoom=approvedRailURLs.has(postUrl);
-  const toggle=modal.querySelector('.modal-zoom-toggle');
-  const wrap=modal.querySelector('.modal-image-wrap');
-  modal.classList.toggle('tapped-photo-viewer',useZoom);
-  modal.classList.toggle('offline-fixture-viewer',approvedRailURLs.get(postUrl)===true);
-  modal.classList.remove('tapped-photo-zoomed');
-  toggle.hidden=!useZoom;
-  toggle.textContent='2倍表示';
-  toggle.setAttribute('aria-pressed','false');
-  wrap.scrollLeft=0;
-  wrap.scrollTop=0;
-  toggle.onclick=()=>{
-    const zoomed=modal.classList.toggle('tapped-photo-zoomed');
-    toggle.setAttribute('aria-pressed',String(zoomed));
-    toggle.textContent=zoomed?'全体に戻す':'2倍表示';
-    if(!zoomed){wrap.scrollLeft=0;wrap.scrollTop=0;}
-  };
+function removePhotoOpen(node){
+  const remove=new Set(['onclick','onkeydown','role','tabindex','title','type']);
+  let photo=node;
+  if(node.tagName==='BUTTON'){
+    photo=document.createElement('div');
+    for(const a of node.attributes)if(!remove.has(a.name))photo.setAttribute(a.name,a.value);
+    photo.append(...node.childNodes);
+    node.replaceWith(photo);
+  }else for(const name of remove)node.removeAttribute(name);
+  photo.style.cursor='default';
+  return photo;
 }
+  for(const photo of document.querySelectorAll('.timeline-post[data-cardradar-pilot] .timeline-image')){
+    removePhotoOpen(photo);
+  }
 
   if(area)for(const select of document.querySelectorAll('.store-group[data-brand="dragonstar"] .store-split-picker select')){
     const item=select.closest('.store-image-item');
@@ -409,6 +404,7 @@ function setupTappedPhotoZoom(id, postUrl){
     const img=target?.querySelector(':scope > img');
     if(!img)continue;
     handled.add(target);
+    removePhotoOpen(target);
     if(img.getAttribute('src')==="https://pbs.twimg.com/media/HZ-_LqUW4AIJ8Kw.jpg")target.dataset.verifiedTableGrid='4x2';
     select.removeAttribute('onchange');
     const redraw=()=>{
@@ -427,29 +423,4 @@ function setupTappedPhotoZoom(id, postUrl){
   }
   if(area&&typeof applyFilters==='function')applyFilters();
 
-  const approvedRailURLs=new Map();
-  for (const link of document.querySelectorAll('.cr-compact-head .cr-pilot-time')) approvedRailURLs.set(link.href,false);
-  const modalId=area?'timelineMediaModal':'mediaModal', modal=document.getElementById(modalId);
-  const wrapId=area?'timelineModalImageWrap':'modalImageWrap';
-  const modalClose=modal?.querySelector('.modal-close');
-  const modalLink=document.getElementById(area?'timelineModalTweetLink':'modalTweetLink');
-  const realImg=document.getElementById(area?'timelineModalImage':'modalImage');
-  if(modal&&modalClose&&modalLink&&realImg){
-    const toolbar=document.createElement('div');toolbar.className='modal-toolbar';
-    const zoom=document.createElement('button');zoom.className='modal-zoom-toggle';zoom.type='button';
-    zoom.setAttribute('aria-controls',wrapId);zoom.setAttribute('aria-pressed','false');zoom.hidden=true;
-    modalClose.before(toolbar);toolbar.append(zoom,modalClose);
-    let last='';
-    const sync=()=>{
-      if(!modal.classList.contains('open')){last='';return;}
-      const key=modalLink.href+'|'+realImg.src;
-      if(last===key)return;
-      last=key;
-      setupTappedPhotoZoom(modalId,modalLink.href);
-    };
-    const observer=new MutationObserver(sync);
-    observer.observe(modal,{attributes:true,attributeFilter:['class']});
-    observer.observe(modalLink,{attributes:true,attributeFilter:['href']});
-    observer.observe(realImg,{attributes:true,attributeFilter:['src']});
-  }
 })();
