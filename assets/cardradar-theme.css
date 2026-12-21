@@ -2482,3 +2482,14 @@ main {
     padding: 13px;
   }
 }
+
+/* Mobile store carousel: leave room for the next buyback card. */
+@media (max-width: 600px) {
+  #storeView .store-post-carousel > .store-post-card:not(.manual-post-card) {
+    --cardradar-mobile-card-width: min(86vw, 430px, calc(100% - 9px));
+    flex-basis: var(--cardradar-mobile-card-width) !important;
+    width: var(--cardradar-mobile-card-width) !important;
+    min-width: var(--cardradar-mobile-card-width) !important;
+    max-width: var(--cardradar-mobile-card-width) !important;
+  }
+}
