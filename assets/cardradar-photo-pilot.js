@@ -203,6 +203,8 @@
         target.dataset.feedLandscapeMode=key;
         const img=target.querySelector(':scope > img');
         if(img)renderLandscapeView(target,img);
+        const pieces=target.querySelector(':scope > .landscape-split');
+        if(pieces)pieces.scrollLeft=0;
         if(typeof setupScrollIndicators==='function')setupScrollIndicators(target);
         if(e.type==='keydown')target.querySelector('.landscape-mode-button.is-active')?.focus({preventScroll:true});
       };
@@ -371,6 +373,11 @@ function renderLandscapeView(target, img) {
   }
   split.classList.toggle("store-view-landscape-split", target.classList.contains("store-post-image"));
   split.classList.remove("table-split-mode-row3", "table-split-mode-grid3x2", "table-split-mode-grid2x2", "table-split-mode-grid4x2", "table-split-mode-grid2x1");
+  if(target.matches('#timelineList [data-cardradar-pilot] .timeline-image')){
+    if(mode==='original')split.removeAttribute('tabindex');
+    else split.tabIndex=0;
+    split.setAttribute('aria-label','分割した写真を横に送る');
+  }
   if (mode === "original") {
     clearStoreTableRailSlices(target);
     split.innerHTML = "";
@@ -469,7 +476,36 @@ function removePhotoOpen(node){
   // Match the reviewed feed on the new data; never bind the store or detail rail here.
   if(area){
     const galleryCss=document.createElement('style');
-    galleryCss.textContent='#timelineView [data-cardradar-pilot] .timeline-images.post-photo-rail{padding-bottom:9px}';
+    galleryCss.textContent=`
+      #timelineView [data-cardradar-pilot] .timeline-images.post-photo-rail{padding-bottom:9px}
+      @media(max-width:760px){
+        #timelineView [data-cardradar-pilot] .post-photo-rail>.timeline-image.is-landscape:not(.landscape-mode-original){
+          overflow:hidden;max-height:none;
+          --cr-feed-crop-h:clamp(160px,calc(var(--cr-first-photo-height, min(60vh, 500px)) - 62px), min(58vh, 440px));
+        }
+        #timelineView [data-cardradar-pilot] .timeline-image.is-landscape:not(.landscape-mode-original)>.landscape-split{
+          display:flex;flex-wrap:nowrap;align-items:flex-start;gap:8px;
+          width:100%;min-width:0;max-width:100%;box-sizing:border-box;
+          overflow-x:auto;overflow-y:hidden;scroll-snap-type:x mandatory;
+          -webkit-overflow-scrolling:touch;overscroll-behavior-x:auto;
+          --cr-feed-slice-ratio:var(--landscape-panel-ratio,1.6);
+        }
+        #timelineView [data-cardradar-pilot] .timeline-image.landscape-mode-half>.landscape-split{
+          --cr-feed-slice-ratio:var(--cr-feed-half-ratio,.75);
+        }
+        #timelineView [data-cardradar-pilot] .timeline-image>.landscape-split>.scroll-progress{
+          display:none!important;
+        }
+        #timelineView [data-cardradar-pilot] .timeline-image>.landscape-split>.landscape-slice{
+          flex:0 0 100%;min-width:0;max-width:100%;scroll-snap-align:start;scroll-snap-stop:always;
+          display:flex;flex-direction:column;align-items:center;
+        }
+        #timelineView [data-cardradar-pilot] .timeline-image .landscape-slice-frame{
+          aspect-ratio:var(--cr-feed-slice-ratio); width:min(100%,calc(var(--cr-feed-crop-h) * var(--cr-feed-slice-ratio)));
+          max-height:var(--cr-feed-crop-h); flex:none;
+        }
+      }
+    `;
     document.head.append(galleryCss);
     const feed=document.getElementById('timelineView');
     const rails=Array.from(feed.querySelectorAll('[data-cardradar-pilot] .timeline-images.post-photo-rail'));
@@ -491,6 +527,7 @@ function removePhotoOpen(node){
           const {ratio,sourceUrl}=getStableLandscapeMetrics(img);
           if(!sourceUrl)return;
           const wide=ratio>=1.35;
+          image.style.setProperty('--cr-feed-half-ratio',String(ratio/2));
           const mode=image.dataset.feedLandscapeMode||'half';
           const previous=image.dataset.crReviewedFeedShape;
           const current=sourceUrl+':'+wide+':'+mode;
