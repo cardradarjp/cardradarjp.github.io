@@ -109,7 +109,7 @@
       if (!response.ok) return;
       const items = await response.json();
       const cards = [];
-      items.slice().sort((a,b) => String(b.registeredAt || '').localeCompare(String(a.registeredAt || ''))).forEach(item => {
+      items.forEach(item => {
         // Keep archived manual Dragon Star items in storage, not in the live list.
         const isDragonStar = /^(ドラスタ|ドラゴンスター)/.test(normalizeName(item?.store));
         if (isDragonStar && /^\d{4}-\d{2}-\d{2}/.test(item?.registeredAt || '') && item.registeredAt.slice(0,10) < '2026-12-20') return;
@@ -118,10 +118,17 @@
         const rail = group?.querySelector('.store-post-carousel');
         if (!rail) return;
         const card = makeCard(item);
+        if (typeof postTime === 'function') {
+          card.dataset.brand = group.dataset.brand;
+          card.dataset.search = [item.store, item.category, item.account].join(' ');
+          card.dataset.rangeExpanded = '1';
+          card.dataset.rangeDefault = '1';
+        }
         rail.prepend(card);
         cards.push(card);
         group.dataset.types = `${group.dataset.types || ''} ${typeMap[item.category] || 'x_post_other'}`.trim();
       });
+      if (cards.length && typeof postTime === 'function') applyFilters();
       await renderEmbeds(cards);
     } catch (error) {
       console.warn('CardRadar manual posts could not be loaded.', error);
@@ -135,6 +142,6 @@
 /* Load the separately verified photo-only rollout on the area page. */
 if (['/osaka-nihonbashi.html', '/osaka-nihonbashi'].includes(location.pathname)) {
   const cardRadarPhotoPilot = document.createElement('script');
-  cardRadarPhotoPilot.src = '/assets/cardradar-photo-osaka-nihonbashi.js?v=3';
+  cardRadarPhotoPilot.src = '/assets/cardradar-photo-osaka-nihonbashi.js?v=4';
   document.head.append(cardRadarPhotoPilot);
 }
