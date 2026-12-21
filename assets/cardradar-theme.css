@@ -2493,3 +2493,38 @@ main {
     max-width: var(--cardradar-mobile-card-width) !important;
   }
 }
+
+/* Keep ordinary multi-photo posts compact on phones, without nesting split galleries. */
+@media (max-width: 600px) {
+  :is(#timelineView .timeline-list, .timeline-list.store-timeline-list) {
+    min-width: 0;
+    grid-template-columns: minmax(0, 1fr);
+  }
+  :is(#timelineView, .store-timeline-list) .timeline-post >
+    .timeline-images:has(> .timeline-image:nth-child(2)):not(:has(> .timeline-image.is-landscape)) {
+    display: flex;
+    min-width: 0;
+    max-width: 100%;
+    overflow-x: auto;
+    overflow-y: hidden;
+    overscroll-behavior-inline: contain;
+    scroll-snap-type: x mandatory;
+    padding-bottom: 4px;
+  }
+  :is(#timelineView, .store-timeline-list) .timeline-post >
+    .timeline-images:has(> .timeline-image:nth-child(2)):not(:has(> .timeline-image.is-landscape)) >
+    .timeline-image {
+    flex: 0 0 min(86vw, 430px, calc(100% - 21px));
+    min-width: 0;
+    box-sizing: border-box;
+    scroll-snap-align: start;
+  }
+  :is(#timelineView, .store-timeline-list) .timeline-post >
+    .timeline-images:has(> .timeline-image:nth-child(2)):not(:has(> .timeline-image.is-landscape)) >
+    .timeline-image > img {
+    width: 100%;
+    height: auto;
+    box-sizing: border-box;
+    object-fit: contain;
+  }
+}
