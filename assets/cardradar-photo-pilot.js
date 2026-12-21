@@ -147,3 +147,125 @@
     sync();
   }
 })();
+// Offer more views through one selector; crops use the original image directly.
+(() => {
+  'use strict';
+  const area=location.pathname==='/osaka-nihonbashi.html';
+  if(!area&&!/^\/stores\/dragonstar-[a-z\d-]+\.html$/.test(location.pathname))return;
+  const definitions=[
+    ['side2','左右2分割',2,1],
+    ['stack2','上下2分割',1,2],
+    ['side3','横3列',3,1],
+    ['stack3','縦3段',1,3],
+    ['quad','2列×2段',2,2],
+    ['six','3列×2段',3,2],
+    ['eight','4列×2段',4,2]
+  ];
+  const byMode=new Map(definitions.map(x=>[x[0],x]));
+  const states=new WeakMap();
+  function getTiles(cols,rows){
+    return Array.from({length:cols*rows},(_,n)=>{
+      const x=n%cols,y=Math.floor(n/cols);
+      return {x:cols===1?50:x/(cols-1)*100, y:rows===1?50:y/(rows-1)*100};
+    });
+  }
+  function apply(target,img,mode){
+    const before=states.get(target);
+    if(mode==='auto'||!img){
+      before?.rail?.remove();states.delete(target);
+      target.classList.remove('cr-grid-original','cr-grid-active');return;
+    }
+    if(mode==='original'){
+      before?.rail?.remove();states.delete(target);
+      target.classList.remove('cr-grid-active');target.classList.add('cr-grid-original');return;
+    }
+    const kind=byMode.get(mode);
+    const width=img.naturalWidth||Number(img.getAttribute('width'));
+    const height=img.naturalHeight||Number(img.getAttribute('height'));
+    if(!kind||!(width>0)||!(height>0))return;
+    const [,_name,cols,rows]=kind;
+    let uri=img.currentSrc||img.src;
+    if(typeof getHighResImageUrl==='function')uri=getHighResImageUrl(uri)||uri;
+    let u;
+    try{u=new URL(uri,location.href);}catch{return;}
+    if(u.protocol!=='https:'||u.hostname!=='pbs.twimg.com'||!u.pathname.startsWith('/media/'))return;
+    if(before?.mode===mode&&before?.src===u.href)return;
+    const rail=document.createElement('div');
+    rail.className='cr-grid-tiles';
+    rail.tabIndex=0;
+    rail.setAttribute('role','group');
+    rail.setAttribute('aria-label',_name+'。横に送ると次の部分が見られます');
+    const ratio=width*rows/(height*cols);
+    const pts=getTiles(cols,rows);
+    for(const [idx,pos] of pts.entries()){
+      const part=document.createElement('div');
+      part.className='cr-grid-part';
+      part.style.setProperty('--cr-tile-ratio',String(ratio));
+      const crop=document.createElement('div');
+      crop.className='cr-grid-crop';
+      crop.style.backgroundImage='url('+JSON.stringify(u.href)+')';
+      crop.style.backgroundSize=(cols*100)+'% '+(rows*100)+'%';
+      crop.style.backgroundPosition=pos.x+'% '+pos.y+'%';
+      crop.setAttribute('role','img');
+      const alt='分割 '+(idx+1)+' / '+pts.length;
+      crop.setAttribute('aria-label',alt);
+      const count=document.createElement('span');count.className='cr-grid-num';count.textContent=alt;
+      part.append(crop,count);
+      rail.append(part);
+    }
+    rail.addEventListener('click',e=>e.stopPropagation());
+    before?.rail?.remove();
+    target.classList.remove('cr-grid-original');
+    target.classList.add('cr-grid-active');
+    img.after(rail);
+    states.set(target,{src:u.href,mode,rail});
+  }
+  const style=document.createElement('style');
+  style.textContent=`
+    .cr-grid-field{display:flex;align-items:center;justify-content:center;gap:.5rem;margin:.4rem auto .5rem;font-size:.86rem}
+    .cr-grid-field select{font:inherit;min-height:36px;max-width:70%;color:#edf4fb;background:#1d252d;border:1px solid #627283;border-radius:7px;padding:3px 8px;color-scheme:dark}
+    .modal-image-wrap.cr-grid-controls>.landscape-mode-switch,.modal-image-wrap.cr-grid-controls>.landscape-hint{display:none!important}
+    .cr-grid-original>.modal-image{display:block!important;width:auto!important;max-width:100%!important;height:auto!important;max-height:68vh!important;margin-inline:auto}
+    .cr-grid-active{display:block!important;overflow:hidden!important;width:100%!important;min-width:0!important}
+    .cr-grid-active>img,.cr-grid-active>.landscape-split,.cr-grid-active>.landscape-mode-switch,.cr-grid-active>.landscape-hint{display:none!important}
+    .cr-grid-tiles{display:flex;align-items:flex-start;gap:8px;width:100%;max-width:100%;min-width:0;padding:4px 5px 8px;box-sizing:border-box;overflow-x:auto;overflow-y:hidden;overscroll-behavior-x:contain;scroll-snap-type:x mandatory;scroll-padding-inline:5px;-webkit-overflow-scrolling:touch}
+    .cr-grid-part{flex:0 0 min(93%,calc(64vh * var(--cr-tile-ratio)));max-width:93%;min-width:0;scroll-snap-align:start;scroll-snap-stop:always;text-align:center}
+    .cr-grid-crop{aspect-ratio:var(--cr-tile-ratio);width:100%;background-repeat:no-repeat;background-color:#111923}
+    .cr-grid-num{display:block;margin-top:2px;font-size:.74rem;color:inherit}
+    #storeView .store-post-image.cr-grid-active{max-height:none!important;height:auto!important}
+  `;
+  document.head.append(style);
+
+  // Single shared menu in the image viewer, not controls on each timeline photo.
+  const modal=document.getElementById(area?'timelineModalImageWrap':'modalImageWrap');
+  const modalImage=modal?.querySelector(':scope > .modal-image');
+  if(modalImage&&!modal.classList.contains('cr-grid-controls')){
+    modal.classList.add('cr-grid-controls');
+    const label=document.createElement('label');label.className='cr-grid-field';label.textContent='分割';
+    const select=document.createElement('select');
+    select.setAttribute('aria-label','画像の分割');
+    select.add(new Option('自動','auto'));select.add(new Option('元画像','original'));
+    for(const [mode,name] of definitions)select.add(new Option(name,mode));
+    label.append(select);modal.before(label);
+    const render=()=>apply(modal,modalImage,select.value);
+    select.addEventListener('change',render);
+    modalImage.addEventListener('load',render);
+    new MutationObserver(()=>{if(modalImage.complete)render();}).observe(modalImage,{attributes:true,attributeFilter:['src']});
+  }
+
+  // Add missing choices to the existing Dragon Star store dropdowns.
+  if(area)for(const pick of document.querySelectorAll('.store-group[data-brand="dragonstar"] .store-split-picker select')){
+    const item=pick.closest('.store-image-item');
+    const target=item?.querySelector('.store-post-image');
+    const img=target?.querySelector(':scope > img');
+    if(!img||pick.dataset.crGridReady==='1')continue;
+    pick.dataset.crGridReady='1';
+    for(const mode of ['side2','stack2','stack3','eight'])pick.add(new Option(byMode.get(mode)[1],'cr-'+mode));
+    pick.addEventListener('change',event=>{
+      if(!pick.value.startsWith('cr-')){apply(target,img,'auto');return;}
+      event.stopImmediatePropagation();event.stopPropagation();
+      apply(target,img,pick.value.slice(3));
+    },true);
+    img.addEventListener('load',()=>{if(pick.value.startsWith('cr-'))apply(target,img,pick.value.slice(3));});
+  }
+})();
