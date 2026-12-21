@@ -182,7 +182,29 @@
   function getLandscapeMode(){return 'original';}
   function isDragonstarStoreViewImage(target){return handled.has(target);}
   // The approved New Arrival gallery uses these three controls for wide photos only.
-  function renderLandscapeModeSwitch(target,mode){
+  const mobileFeed=matchMedia('(max-width:760px)');
+  // Keep a single native snap rail. Every extra panel belongs to its source photo.
+  function renderFeedPhoto(target,img){
+    while(target.nextElementSibling?.hasAttribute('data-feed-panel'))target.nextElementSibling.remove();
+    renderLandscapeView(target,img);
+    if(!mobileFeed.matches)return;
+    const split=target.querySelector(':scope > .landscape-split');
+    let previous=target;
+    for(const piece of Array.from(split.querySelectorAll('.landscape-slice')).slice(1)){
+      const panel=target.cloneNode(false);
+      panel.removeAttribute('id');
+      panel.dataset.feedPanel='';
+      const frame=split.cloneNode(false);
+      frame.append(piece);
+      panel.append(frame);
+      const count=target.querySelector(':scope > .image-count');
+      if(count)panel.append(count.cloneNode(true));
+      renderLandscapeModeSwitch(panel,target.dataset.feedLandscapeMode||'half',target);
+      previous.after(panel);
+      previous=panel;
+    }
+  }
+  function renderLandscapeModeSwitch(target,mode,source=target){
     let controls=target.querySelector(':scope > .landscape-mode-switch');
     if(!target.matches('#timelineList [data-cardradar-pilot] .timeline-image')){
       controls?.remove();return;
@@ -200,13 +222,12 @@
       b.tabIndex=0;b.dataset.landscapeMode=key;b.textContent=title;
       const use=e=>{
         e.preventDefault();e.stopPropagation();
-        target.dataset.feedLandscapeMode=key;
-        const img=target.querySelector(':scope > img');
-        if(img)renderLandscapeView(target,img);
-        const pieces=target.querySelector(':scope > .landscape-split');
-        if(pieces)pieces.scrollLeft=0;
-        if(typeof setupScrollIndicators==='function')setupScrollIndicators(target);
-        if(e.type==='keydown')target.querySelector('.landscape-mode-button.is-active')?.focus({preventScroll:true});
+        source.dataset.feedLandscapeMode=key;
+        const rail=source.parentElement;
+        renderFeedPhoto(source,source.querySelector(':scope > img'));
+        rail.scrollLeft+=source.getBoundingClientRect().left-rail.getBoundingClientRect().left-7;
+        if(typeof setupScrollIndicators==='function')setupScrollIndicators(rail);
+        if(e.type==='keydown')source.querySelector('.landscape-mode-button.is-active')?.focus({preventScroll:true});
       };
       b.addEventListener('click',use);
       b.addEventListener('keydown',e=>{if(e.key==='Enter'||e.key===' ')use(e);});
@@ -373,11 +394,6 @@ function renderLandscapeView(target, img) {
   }
   split.classList.toggle("store-view-landscape-split", target.classList.contains("store-post-image"));
   split.classList.remove("table-split-mode-row3", "table-split-mode-grid3x2", "table-split-mode-grid2x2", "table-split-mode-grid4x2", "table-split-mode-grid2x1");
-  if(target.matches('#timelineList [data-cardradar-pilot] .timeline-image')){
-    if(mode==='original')split.removeAttribute('tabindex');
-    else split.tabIndex=0;
-    split.setAttribute('aria-label','分割した写真を横に送る');
-  }
   if (mode === "original") {
     clearStoreTableRailSlices(target);
     split.innerHTML = "";
@@ -477,27 +493,35 @@ function removePhotoOpen(node){
   if(area){
     const galleryCss=document.createElement('style');
     galleryCss.textContent=`
-      #timelineView [data-cardradar-pilot] .timeline-images.post-photo-rail{padding-bottom:9px}
+      /* Override the generic portrait-only rail without changing other stores. */
+      #timelineView #timelineList [data-cardradar-pilot] .timeline-images.post-photo-rail{padding-bottom:9px}
+      @media(max-width:600px){
+        #timelineView #timelineList [data-cardradar-pilot] .post-photo-rail>.timeline-image{
+          flex-basis:min(86vw,430px,calc(100% - 12px));
+        }
+      }
       @media(max-width:760px){
         #timelineView [data-cardradar-pilot] .post-photo-rail>.timeline-image.is-landscape:not(.landscape-mode-original){
-          overflow:hidden;max-height:none;
-          --cr-feed-crop-h:clamp(160px,calc(var(--cr-first-photo-height, min(60vh, 500px)) - 62px), min(58vh, 440px));
+          overflow:clip;max-height:none;overscroll-behavior-y:auto;
+          --cr-feed-crop-h:clamp(160px,calc(var(--cr-first-photo-height, min(60vh, 500px)) - 76px), min(58vh, 440px));
         }
         #timelineView [data-cardradar-pilot] .timeline-image.is-landscape:not(.landscape-mode-original)>.landscape-split{
           display:flex;flex-wrap:nowrap;align-items:flex-start;gap:8px;
           width:100%;min-width:0;max-width:100%;box-sizing:border-box;
-          overflow-x:auto;overflow-y:hidden;scroll-snap-type:x mandatory;
-          -webkit-overflow-scrolling:touch;overscroll-behavior-x:auto;
-          --cr-feed-slice-ratio:var(--landscape-panel-ratio,1.6);
+          overflow:clip;
+          --cr-feed-slice-ratio:var(--landscape-panel-ratio,var(--cr-feed-half-ratio,.75));
         }
-        #timelineView [data-cardradar-pilot] .timeline-image.landscape-mode-half>.landscape-split{
-          --cr-feed-slice-ratio:var(--cr-feed-half-ratio,.75);
+        #timelineView [data-cardradar-pilot] .timeline-image>.landscape-hint{
+          display:none;
+        }
+        #timelineView [data-cardradar-pilot] .timeline-image .landscape-slice-frame img{
+          border:0;padding:0;border-radius:0;
         }
         #timelineView [data-cardradar-pilot] .timeline-image>.landscape-split>.scroll-progress{
           display:none!important;
         }
         #timelineView [data-cardradar-pilot] .timeline-image>.landscape-split>.landscape-slice{
-          flex:0 0 100%;min-width:0;max-width:100%;scroll-snap-align:start;scroll-snap-stop:always;
+          flex:0 0 100%;min-width:0;max-width:100%;
           display:flex;flex-direction:column;align-items:center;
         }
         #timelineView [data-cardradar-pilot] .timeline-image .landscape-slice-frame{
@@ -530,10 +554,10 @@ function removePhotoOpen(node){
           image.style.setProperty('--cr-feed-half-ratio',String(ratio/2));
           const mode=image.dataset.feedLandscapeMode||'half';
           const previous=image.dataset.crReviewedFeedShape;
-          const current=sourceUrl+':'+wide+':'+mode;
+          const current=sourceUrl+':'+ratio+':'+mode+':'+mobileFeed.matches;
           if(previous!==current){
             image.classList.toggle('is-landscape',wide);
-            if(wide)renderLandscapeView(image,img);
+            if(wide)renderFeedPhoto(image,img);
             else {
               image.querySelector(':scope > .landscape-split')?.remove();
               image.querySelector(':scope > .landscape-mode-switch')?.remove();
@@ -543,6 +567,7 @@ function removePhotoOpen(node){
           }
           schedule();
         }
+        mobileFeed.addEventListener('change',initialize);
         img.addEventListener('load',initialize);
         if(typeof upgradeImageElement==='function')upgradeImageElement(img);
         initialize();

@@ -51,7 +51,7 @@ function mount() {
     }
     if(!detail&&typeof applyFilters==='function')applyFilters();
     if(typeof setupScrollIndicators==='function')setupScrollIndicators();
-    const railScript=document.createElement('script');railScript.src='/assets/cardradar-photo-pilot.js?v=1';
+    const railScript=document.createElement('script');railScript.src='/assets/cardradar-photo-pilot.js?v=2';
     document.head.append(railScript);
   },{once:true});
   document.head.append(css);
