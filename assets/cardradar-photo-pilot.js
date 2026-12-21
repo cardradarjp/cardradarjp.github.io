@@ -181,7 +181,36 @@
   }
   function getLandscapeMode(){return 'original';}
   function isDragonstarStoreViewImage(target){return handled.has(target);}
-  function renderLandscapeModeSwitch(target){target.querySelector(':scope > .landscape-mode-switch')?.remove();}
+  // The approved New Arrival gallery uses these three controls for wide photos only.
+  function renderLandscapeModeSwitch(target,mode){
+    let controls=target.querySelector(':scope > .landscape-mode-switch');
+    if(!target.matches('#timelineList [data-cardradar-pilot] .timeline-image')){
+      controls?.remove();return;
+    }
+    if(!controls){
+      controls=document.createElement('span');
+      controls.className='landscape-mode-switch';
+      target.append(controls);
+    }
+    controls.replaceChildren();
+    for(const [key,title] of [['original','元画像'],['half','左右2分割'],['quarter','2列×2段']]){
+      const b=document.createElement('span');
+      b.className='landscape-mode-button'+(key===mode?' is-active':'');
+      b.setAttribute('role','button');b.setAttribute('aria-pressed',String(key===mode));
+      b.tabIndex=0;b.dataset.landscapeMode=key;b.textContent=title;
+      const use=e=>{
+        e.preventDefault();e.stopPropagation();
+        target.dataset.feedLandscapeMode=key;
+        const img=target.querySelector(':scope > img');
+        if(img)renderLandscapeView(target,img);
+        if(typeof setupScrollIndicators==='function')setupScrollIndicators(target);
+        if(e.type==='keydown')target.querySelector('.landscape-mode-button.is-active')?.focus({preventScroll:true});
+      };
+      b.addEventListener('click',use);
+      b.addEventListener('keydown',e=>{if(e.key==='Enter'||e.key===' ')use(e);});
+      controls.append(b);
+    }
+  }
   function syncStoreTableControls(target,mode){
     const select=target.closest('.store-image-item')?.querySelector('.store-split-picker select');
     if(select&&select.value!==mode)select.value=mode;
@@ -437,5 +466,54 @@ function removePhotoOpen(node){
     redraw();
   }
   if(area&&typeof applyFilters==='function')applyFilters();
+  // Match the reviewed feed on the new data; never bind the store or detail rail here.
+  if(area){
+    const galleryCss=document.createElement('style');
+    galleryCss.textContent='#timelineView [data-cardradar-pilot] .timeline-images.post-photo-rail{padding-bottom:9px}';
+    document.head.append(galleryCss);
+    const feed=document.getElementById('timelineView');
+    const rails=Array.from(feed.querySelectorAll('[data-cardradar-pilot] .timeline-images.post-photo-rail'));
+    for(const rail of rails){
+      const first=rail.querySelector(':scope > .timeline-image');
+      let frame=0;
+      function measure(){
+        frame=0;
+        if(!rail.clientWidth||!first)return;
+        const h=first.getBoundingClientRect().height;
+        if(h>=240){const v=Math.ceil(h)+'px';if(rail.style.getPropertyValue('--cr-first-photo-height')!==v)rail.style.setProperty('--cr-first-photo-height',v);}
+      }
+      function schedule(){if(!frame)frame=requestAnimationFrame(measure);}
+      if(first&&'ResizeObserver' in window)new ResizeObserver(schedule).observe(first);
+      document.getElementById('timelineViewButton')?.addEventListener('click',schedule);
+      for(const image of rail.querySelectorAll(':scope > .timeline-image')){
+        const img=image.querySelector(':scope > img');if(!img)continue;
+        function initialize(){
+          const {ratio,sourceUrl}=getStableLandscapeMetrics(img);
+          if(!sourceUrl)return;
+          const wide=ratio>=1.35;
+          const mode=image.dataset.feedLandscapeMode||'half';
+          const previous=image.dataset.crReviewedFeedShape;
+          const current=sourceUrl+':'+wide+':'+mode;
+          if(previous!==current){
+            image.classList.toggle('is-landscape',wide);
+            if(wide)renderLandscapeView(image,img);
+            else {
+              image.querySelector(':scope > .landscape-split')?.remove();
+              image.querySelector(':scope > .landscape-mode-switch')?.remove();
+              image.classList.remove('landscape-mode-original','landscape-mode-half','landscape-mode-quarter');
+            }
+            image.dataset.crReviewedFeedShape=current;
+          }
+          schedule();
+        }
+        img.addEventListener('load',initialize);
+        if(typeof upgradeImageElement==='function')upgradeImageElement(img);
+        initialize();
+      }
+      schedule();
+    }
+    if(typeof setupScrollIndicators==='function')setupScrollIndicators(feed);
+  }
+
 
 })();
