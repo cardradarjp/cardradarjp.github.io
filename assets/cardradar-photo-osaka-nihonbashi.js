@@ -35,7 +35,7 @@ function mount() {
     }
     stores.push({s,group,rail,addition});
   }
-  const css=document.createElement('link');css.rel='stylesheet';css.href='/assets/cardradar-photo-pilot.css?v=1';
+  const css=document.createElement('link');css.rel='stylesheet';css.href='/assets/cardradar-photo-pilot.css?v=2';
   css.addEventListener('load',()=>{
     Object.assign(keys,data.media);
     timeline.prepend(art);
@@ -51,7 +51,7 @@ function mount() {
     }
     if(!detail&&typeof applyFilters==='function')applyFilters();
     if(typeof setupScrollIndicators==='function')setupScrollIndicators();
-    const railScript=document.createElement('script');railScript.src='/assets/cardradar-photo-pilot.js?v=3';
+    const railScript=document.createElement('script');railScript.src='/assets/cardradar-photo-pilot.js?v=4';
     document.head.append(railScript);
   },{once:true});
   document.head.append(css);

@@ -135,6 +135,6 @@
 /* Load the separately verified photo-only rollout on the area page. */
 if (['/osaka-nihonbashi.html', '/osaka-nihonbashi'].includes(location.pathname)) {
   const cardRadarPhotoPilot = document.createElement('script');
-  cardRadarPhotoPilot.src = '/assets/cardradar-photo-osaka-nihonbashi.js?v=2';
+  cardRadarPhotoPilot.src = '/assets/cardradar-photo-osaka-nihonbashi.js?v=3';
   document.head.append(cardRadarPhotoPilot);
 }
