@@ -199,8 +199,8 @@
       panel.append(frame);
       const count=target.querySelector(':scope > .image-count');
       if(count)panel.append(count.cloneNode(true));
-      renderLandscapeModeSwitch(panel,target.dataset.feedLandscapeMode||'half',target);
       previous.after(panel);
+      renderLandscapeModeSwitch(panel,target.dataset.feedLandscapeMode||'half',target);
       previous=panel;
     }
   }
@@ -517,6 +517,7 @@ function removePhotoOpen(node){
         #timelineView [data-cardradar-pilot] .timeline-image .landscape-slice-frame img{
           border:0;padding:0;border-radius:0;
         }
+        #timelineView [data-cardradar-pilot] .timeline-image>.scroll-progress,
         #timelineView [data-cardradar-pilot] .timeline-image>.landscape-split>.scroll-progress{
           display:none!important;
         }
