@@ -51,6 +51,42 @@
     '.cr-below-post .local-text a{text-decoration:underline;color:inherit}'+
     '.cr-source-more{margin-top:3px;background:none;border:none;color:inherit;text-decoration:underline;padding:6px 0;min-height:34px;cursor:pointer;font:inherit;font-size:.84rem}';
   document.head.append(style);
+
+  // Keep the photo-first card intact; consolidate the existing attribution and timestamp.
+  const headerStyle=document.createElement('style');
+  headerStyle.textContent=
+    '.cr-compact-head>.cr-pilot-attribution{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:6px;width:100%;box-sizing:border-box;padding:0;color:inherit}'+
+    '.cr-compact-head .cr-pilot-profile{min-width:0;display:flex;align-items:center;gap:6px;text-decoration:none}'+
+    '.cr-compact-head .cr-pilot-profile img{width:23px;height:23px;flex:none}'+
+    '.cr-compact-head .cr-pilot-name{display:block;min-width:0;line-height:1.22;overflow-wrap:anywhere}'+
+    '.cr-compact-head .cr-pilot-name strong{font-size:.81rem}'+
+    '.cr-compact-head .cr-pilot-name small{font-size:.69rem;display:block;opacity:.82}'+
+    '.cr-compact-head .cr-pilot-time{display:flex;align-items:center;gap:5px;white-space:nowrap;padding:6px 0 6px 4px;font-size:.73rem;text-decoration:none}'+
+    '.cr-compact-head .cr-pilot-time img{width:14px;height:14px;flex:none}';
+  document.head.append(headerStyle);
+  const dateFormat=new Intl.DateTimeFormat('ja-JP',{timeZone:'Asia/Tokyo',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',hourCycle:'h23'});
+  const allSourceCards=Array.from(document.querySelectorAll('.post-body-card[data-cr-source]'));
+  const dates=new Map(allSourceCards.map(card=>[card.dataset.crSource,card.querySelector('time')?.getAttribute('datetime')]));
+  function compactHeader(head,id){
+    const row=head?.querySelector(':scope > .cr-pilot-attribution');
+    const profile=row?.querySelector('a:first-child'),x=row?.querySelector('a:last-child');
+    const label=profile?.querySelector('span');
+    const iso=dates.get(id);
+    if(!iso||!profile||!x||profile===x||!label||!x.querySelector('img'))return;
+    const stamp=new Date(iso);if(Number.isNaN(stamp.valueOf()))return;
+    const when=document.createElement('time');
+    when.dateTime=iso;when.textContent=dateFormat.format(stamp);
+    profile.classList.add('cr-pilot-profile');
+    label.classList.add('cr-pilot-name');
+    x.classList.add('cr-pilot-time');
+    x.setAttribute('aria-label',when.textContent+'の元投稿をXで開く');
+    x.prepend(when);
+    head.classList.add('cr-compact-head');
+    head.replaceChildren(row);
+  }
+  for(const post of newTimeline)compactHeader(post.querySelector('.timeline-head'),post.dataset.cardradarPilot);
+  if(area)for(const card of document.querySelectorAll('.store-group[data-brand=dragonstar] .store-post-card[data-cr-source]'))
+    compactHeader(card.querySelector('.store-post-meta'),card.dataset.crSource);
   for(const rail of document.querySelectorAll('[data-post-photo-rail]')){
     const sourceCards=Array.from(rail.querySelectorAll(':scope > .post-body-card'));
     if(!sourceCards.length)continue;
