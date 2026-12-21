@@ -65,23 +65,47 @@
     '.cr-compact-head .cr-pilot-time img{width:14px;height:14px;flex:none}';
   headerStyle.textContent+='.cr-store-source-head{margin-bottom:.3rem}';
   document.head.append(headerStyle);
-  const dateFormat=new Intl.DateTimeFormat('ja-JP',{timeZone:'Asia/Tokyo',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',hourCycle:'h23'});
-  const allSourceCards=Array.from(document.querySelectorAll('.post-body-card[data-cr-source]'));
-  const dates=new Map(allSourceCards.map(card=>[card.dataset.crSource,card.querySelector('time')?.getAttribute('datetime')]));
+  const dates=new Map(Array.from(document.querySelectorAll('.post-body-card[data-cr-source]'),
+    card=>[card.dataset.crSource,card.querySelector('time')?.getAttribute('datetime')]));
+  const clocks=new Map();
+  const jst=new Intl.DateTimeFormat('ja-JP',{timeZone:'Asia/Tokyo',year:'numeric',month:'2-digit',
+    day:'2-digit',hour:'2-digit',minute:'2-digit',hourCycle:'h23'});
+  function postedLabel(ms,now){
+    if(!Number.isFinite(ms))return '日時不明';
+    const minutes=Math.floor((now-ms)/60000);
+    if(minutes>=0&&minutes<60)return minutes ? minutes+'分前' : 'たった今';
+    if(minutes>=60&&minutes<1440)return Math.floor(minutes/60)+'時間前';
+    const stamp=jst.format(ms);
+    return stamp.slice(0,4)===jst.format(now).slice(0,4)?stamp.slice(5):stamp;
+  }
+  function refreshTimes(){
+    const now=Date.now();
+    for(const [node,ms] of clocks){
+      const label=postedLabel(ms,now);
+      if(node.textContent!==label)node.textContent=label;
+    }
+  }
   function compactHeader(head,id){
     const row=head?.querySelector(':scope > .cr-pilot-attribution');
     const profile=row?.querySelector('a:first-child'),x=row?.querySelector('a:last-child');
     const label=profile?.querySelector('span');
     const iso=dates.get(id);
-    if(!iso||!profile||!x||profile===x||!label||!x.querySelector('img'))return;
-    const stamp=new Date(iso);if(Number.isNaN(stamp.valueOf()))return;
+    if(!profile||!x||profile===x||!label)return;
+    const ms=Date.parse(iso);
     const when=document.createElement('time');
-    when.dateTime=iso;when.textContent=dateFormat.format(stamp);
+    if(Number.isFinite(ms)){
+      when.dateTime=iso;
+      if(area)postTimes.set(id,ms);
+    }
+    clocks.set(when,ms);
     profile.classList.add('cr-pilot-profile');
     label.classList.add('cr-pilot-name');
     x.classList.add('cr-pilot-time');
-    x.setAttribute('aria-label',when.textContent+'の元投稿をXで開く');
-    x.prepend(when);
+    x.textContent='Xで見る ↗';
+    x.setAttribute('aria-label','元投稿をXで見る（別タブ）');
+    x.target='_blank';
+    x.rel='noopener noreferrer';
+    row.replaceChildren(profile,when,x);
     head.classList.add('cr-compact-head');
     head.replaceChildren(row);
   }
@@ -101,6 +125,12 @@
     compactHeader(holder,card.dataset.crSource);
     storeHeaders.set(card.dataset.crSource,holder);
   }
+  refreshTimes();
+  setInterval(refreshTimes,60000);
+  window.addEventListener('pageshow',refreshTimes);
+  document.addEventListener('visibilitychange',()=>{
+    if(!document.hidden)refreshTimes();
+  });
   for(const rail of document.querySelectorAll('[data-post-photo-rail]')){
     const sourceCards=Array.from(rail.querySelectorAll(':scope > .post-body-card'));
     if(!sourceCards.length)continue;
@@ -251,7 +281,7 @@ function renderStoreTableRailSlices(target, grid, ratio, sourceUrl, slices, addP
       </div>
       ${actionHtml}
     `;
-    addPicker(clone.querySelector(".store-image-item"));
+    addPicker(clone.querySelector(".store-image-item"),slice.index,slices.length);
     clone.querySelectorAll(".landscape-slice-label").forEach(label => label.remove());
     insertAfter.insertAdjacentElement("afterend", clone);
     insertAfter = clone;
@@ -270,12 +300,35 @@ function removePhotoOpen(node){
   photo.style.cursor='default';
   return photo;
 }
+  const categories={x_post_single:'シングル',x_post_fixed:'定額',x_post_box:'BOX',x_post_psa:'PSA',x_post_other:'その他'};
+  function toolbar(picker,anchor,index,total){
+    const type=anchor.closest('[data-types]').dataset.types;
+    const category=document.createElement('span');
+    category.className='cr-category';
+    category.dataset.type=type;
+    category.textContent=categories[type]||type;
+    const number=document.createElement('span');
+    number.className='cr-image-number';
+    number.textContent='画像 '+index+'/'+total;
+    const piece=document.createElement('span');
+    piece.className='cr-piece';
+    const select=picker.querySelector('select');
+    select.setAttribute('aria-label','画像 '+index+' の分割');
+    picker.replaceChildren(category,number,piece,select);
+    picker.classList.add('cr-tools');
+  }
+
   // Each source owns its selection and all following panels until the next photo.
   function setupPhoto(target, picker, store){
     const img=target.querySelector(':scope > img');
     if(!img)return;
     const anchor=store?target.closest('.store-post-card'):target;
     const rail=anchor.parentElement;
+    const originals=Array.from(rail.children).filter(el=>store?
+      el.matches('.store-post-card:not(.store-table-slice-card)')&&el.dataset.status===anchor.dataset.status:
+      el.matches('.timeline-image:not([data-feed-panel])'));
+    toolbar(picker,anchor,originals.indexOf(anchor)+1,originals.length);
+    picker.parentElement.prepend(picker);
     const select=picker.querySelector('select');
     select.removeAttribute('onchange');
     const verified=new URL(img.src,location.href).pathname==='/media/HZ-_LqUW4AIJ8Kw.jpg';
@@ -291,12 +344,13 @@ function removePhotoOpen(node){
       if(store)notifyRail();
       select.focus({preventScroll:true});
     }
-    function addPicker(parent){
+    function addPicker(parent,index,total){
       const copy=picker.cloneNode(true);
       const control=copy.querySelector('select');
       control.value=select.value;
       control.addEventListener('change',change);
-      parent.append(copy);
+      copy.querySelector('.cr-piece').textContent='分割 '+index+'/'+total;
+      parent.prepend(copy);
     }
     function render(){
       const {ratio,sourceUrl}=getStableLandscapeMetrics(img);
@@ -314,17 +368,20 @@ function removePhotoOpen(node){
       target.classList.toggle('is-landscape',store||split);
       target.classList.toggle('landscape-mode-table',split);
       target.classList.toggle('landscape-mode-original',!split);
+      const piece=picker.querySelector('.cr-piece');
+      piece.textContent='';
       if(!split)return;
       const grid=getDragonstarTableGrid(select.value);
       const slices=Array.from({length:grid.cols*grid.rows},(_,i)=>({
         index:i+1,x:(i%grid.cols)*100/(grid.cols-1),y:Math.floor(i/grid.cols)*100
       }));
+      piece.textContent='分割 1/'+slices.length;
       function draw(panel,slice){
         const frame=document.createElement('div');
         frame.className='landscape-split '+grid.className;
         if(store)frame.classList.add('store-view-landscape-split');
         frame.innerHTML=makeStoreTableSliceHtml(sourceUrl,grid,ratio,slice.index,slice.x,slice.y);
-        panel.prepend(frame);
+        panel.append(frame);
       }
       draw(target,slices[0]);
       if(store){
@@ -339,7 +396,7 @@ function removePhotoOpen(node){
         draw(panel,slice);
         const count=target.querySelector('.image-count');
         if(count)panel.append(count.cloneNode(true));
-        addPicker(panel);
+        addPicker(panel,slice.index,slices.length);
         previous.after(panel);
         previous=panel;
       }

@@ -18108,21 +18108,46 @@ function setSort(sort) {
   updateResultCount();
 }
 
+// Prefer saved X timestamps. Older cards only carry the X Snowflake ID.
+const postTimes = new Map();
+function postTime(card) {
+  const id = card.dataset.status;
+  if (!postTimes.has(id)) {
+    const ms = /^[1-9][0-9]{17,18}$/.test(id) ? Number(BigInt(id) >> 22n) + 1288834974657 : 0;
+    postTimes.set(id, ms);
+  }
+  return postTimes.get(id);
+}
+
+function byRecency(a, b) {
+  return postTime(b) - postTime(a);
+}
+
+// Avoid detaching unchanged rails during tab switches and split changes.
+function orderChildren(nodes, compare) {
+  const sorted = nodes.slice().sort(compare);
+  if (nodes.some((node, i) => node !== sorted[i])) {
+    const parent = nodes[0].parentElement;
+    for (const node of sorted) parent.append(node);
+  }
+  return sorted;
+}
+
 function sortTimeline() {
   const list = document.getElementById("timelineList");
   if (!list) return;
   const posts = Array.from(list.querySelectorAll(".timeline-post"));
   const priority = { box: "x_post_box", fixed: "x_post_fixed", psa: "x_post_psa", single: "x_post_single" };
-  posts.sort((a, b) => {
-    if (currentSort === "store") return a.dataset.store.localeCompare(b.dataset.store, "ja") || Number(b.dataset.status) - Number(a.dataset.status);
+  orderChildren(posts, (a, b) => {
+    if (currentSort === "store") return a.dataset.store.localeCompare(b.dataset.store, "ja") || byRecency(a, b);
     if (priority[currentSort]) {
       const aHit = a.dataset.types === priority[currentSort] ? 0 : 1;
       const bHit = b.dataset.types === priority[currentSort] ? 0 : 1;
-      return aHit - bHit || Number(b.dataset.status) - Number(a.dataset.status);
+      return aHit - bHit || byRecency(a, b);
     }
-    return Number(b.dataset.status) - Number(a.dataset.status);
+    return byRecency(a, b);
   });
-  posts.forEach(post => list.appendChild(post));
+
 }
 
 function matchesItem(item, search) {
@@ -18219,19 +18244,7 @@ function updateStoreRangeButtons() {
   }
 }
 
-function isStoreCardInCurrentRange(card) {
-  if (!card) return false;
-  const group = card.closest(".store-group");
-  if (group && group.dataset.expanded === "true") return card.dataset.rangeExpanded === "1";
-  return card.dataset.rangeDefault === "1";
-}
-
 function updateStoreRangeVisibility() {
-  document.querySelectorAll(".store-post-card").forEach(card => {
-    const shouldShow = isStoreCardInCurrentRange(card);
-    card.classList.toggle("range-hidden", !shouldShow);
-    card.dataset.rangeVisible = shouldShow ? "1" : "0";
-  });
   document.querySelectorAll(".store-group").forEach(group => {
     const expanded = group.dataset.expanded === "true";
     const meta = expanded ? group.dataset.expandedMeta : group.dataset.defaultMeta;
@@ -18256,32 +18269,80 @@ function setStoreRangeMode(mode) {
 
 function toggleStoreGroupExpanded(button) {
   const group = button.closest(".store-group");
-  if (!group) return;
-  group.dataset.expanded = group.dataset.expanded === "true" ? "false" : "true";
+  const rail = button.parentElement;
+  const left = rail.scrollLeft;
+  group.dataset.expanded = "true";
   updateStoreRangeVisibility();
   applyFilters();
-  requestAnimationFrame(() => setupScrollIndicators());
+  rail.scrollLeft = left;
+}
+
+const storeRails = new WeakMap();
+function setupStoreRail(group, rail) {
+  const counter = document.createElement("span");
+  counter.className = "cr-post-counter";
+  group.querySelector(".store-group-title")?.append(counter);
+  const state = { ids: [], frame: 0 };
+  function sync() {
+    state.frame = 0;
+    if (!rail.clientWidth) return;
+    const start = rail.getBoundingClientRect().left + parseFloat(getComputedStyle(rail).paddingLeft);
+    let nearest, distance = Infinity;
+    for (const card of rail.querySelectorAll(".store-post-card:not(.hidden):not(.range-hidden)")) {
+      const delta = Math.abs(card.getBoundingClientRect().left - start);
+      if (delta < distance) { nearest = card; distance = delta; }
+    }
+    const index = state.ids.indexOf(nearest?.dataset.status);
+    counter.textContent = index < 0 ? "" : `投稿 ${index + 1}/${state.ids.length}`;
+  }
+  state.schedule = () => {
+    if (!state.frame) state.frame = requestAnimationFrame(sync);
+  };
+  rail.addEventListener("scroll", state.schedule, {passive:true});
+  if ("ResizeObserver" in window) new ResizeObserver(state.schedule).observe(rail);
+  storeRails.set(rail, state);
+  return state;
+}
+
+function filterStore(group, search) {
+  if (group.dataset.waiting === "true" || group.dataset.noVisiblePosts === "true") {
+    group.classList.toggle("hidden", !matchesItem(group, search));
+    return 0;
+  }
+  const rail = group.querySelector(".store-post-carousel");
+  if (!rail) return 0;
+  const state = storeRails.get(rail) || setupStoreRail(group, rail);
+  const cards = orderChildren(Array.from(rail.querySelectorAll(":scope > .store-post-card")), byRecency);
+  const initial = new Set(cards.filter(c => c.dataset.rangeDefault === "1").map(c => c.dataset.status));
+  const eligible = cards.filter(c => c.dataset.rangeExpanded === "1" && matchesItem(c, search));
+  state.ids = [...new Set(eligible.map(c => c.dataset.status))];
+  const limit = group.dataset.expanded === "true" ? state.ids.length : initial.size;
+  const visible = new Set(state.ids.slice(0, limit));
+  for (const card of cards) {
+    const show = visible.has(card.dataset.status) && eligible.includes(card);
+    card.classList.toggle("range-hidden", !show);
+    card.classList.toggle("hidden", !show);
+    card.dataset.rangeVisible = show ? "1" : "0";
+  }
+  const button = group.querySelector(".store-expand-button");
+  if (button) {
+    if (rail.lastElementChild !== button) rail.append(button);
+    const left = state.ids.length - visible.size;
+    button.hidden = !left;
+    button.textContent = "さらに表示";
+    button.setAttribute("aria-label", `さらに表示（残り${left}件）`);
+  }
+  group.classList.toggle("hidden", !visible.size);
+  state.schedule();
+  return eligible.length ? postTime(eligible[0]) : 0;
 }
 
 function applyFilters() {
   const search = document.getElementById("searchInput").value.trim().toLowerCase();
   document.querySelectorAll(".timeline-post").forEach(post => post.classList.toggle("hidden", !matchesItem(post, search)));
-  document.querySelectorAll(".store-group").forEach(group => {
-    if (group.dataset.waiting === "true" || group.dataset.noVisiblePosts === "true") {
-      group.classList.toggle("hidden", !matchesItem(group, search));
-      return;
-    }
-    let visibleChildren = 0;
-    group.querySelectorAll(".store-post-card").forEach(card => {
-      const rangeOk = isStoreCardInCurrentRange(card);
-      const cardMatches = rangeOk && matchesItem(card, search);
-      card.classList.toggle("range-hidden", !rangeOk);
-      card.dataset.rangeVisible = rangeOk ? "1" : "0";
-      card.classList.toggle("hidden", !cardMatches);
-      if (cardMatches) visibleChildren += 1;
-    });
-    group.classList.toggle("hidden", visibleChildren === 0);
-  });
+  const groups = Array.from(document.querySelectorAll("#storeGroupList > .store-group"));
+  const latest = new Map(groups.map(group => [group, filterStore(group, search)]));
+  orderChildren(groups, (a, b) => latest.get(b) - latest.get(a));
   document.querySelectorAll("#storePanel .store-panel-card").forEach(card => {
     card.classList.toggle("hidden", !matchesItem(card, search));
   });
@@ -18368,6 +18429,6 @@ document.addEventListener("DOMContentLoaded", () => {
 });
 </script>
 
-<script src="assets/manual-posts-integration.js?v=20261221-126"></script>
+<script src="assets/manual-posts-integration.js?v=20261222-128"></script>
 </body>
 </html>
