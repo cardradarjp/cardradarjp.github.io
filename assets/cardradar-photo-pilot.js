@@ -1,6 +1,6 @@
 (() => {
   'use strict';
-  const area=location.pathname==='/osaka-nihonbashi.html';
+  const area=['/osaka-nihonbashi.html', '/osaka-nihonbashi'].includes(location.pathname);
   const detail=/^\/stores\/dragonstar-[a-z\d-]+\.html$/.test(location.pathname);
   if(!area&&!detail)return;
   const buybackList=document.querySelector('.store-timeline-list');
@@ -166,7 +166,7 @@
 // Restore the separately reviewed photo geometry. Post captions remain below the photo.
 (() => {
   'use strict';
-  const area=location.pathname==='/osaka-nihonbashi.html';
+  const area=['/osaka-nihonbashi.html', '/osaka-nihonbashi'].includes(location.pathname);
   const detail=/^\/stores\/dragonstar-(?:nihonbashi-[23])\.html$/.test(location.pathname);
   if(!area&&!detail)return;
   const railCss=document.createElement('style');
