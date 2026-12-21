@@ -85,6 +85,37 @@
       if(node.textContent!==label)node.textContent=label;
     }
   }
+  function openPost(event){
+    if(event.target.closest('a,button,select,.cr-post-counter')||
+       event.defaultPrevented||!window.getSelection()?.isCollapsed)return;
+    const section=event.currentTarget;
+    if(section.matches('.cr-post-info')&&event.target.closest('.cr-compact-head'))return;
+    const post=section.closest('.timeline-post')||section;
+    post.querySelector('.cr-pilot-time')?.click();
+  }
+  // Preserve the stored markup and links, including any display URLs.
+  function linkText(text){
+    const walker=document.createTreeWalker(text,NodeFilter.SHOW_TEXT);
+    const nodes=[];
+    while(walker.nextNode())if(!walker.currentNode.parentElement.closest('a'))nodes.push(walker.currentNode);
+    for(const node of nodes){
+      const value=node.data;
+      const parts=[];
+      let offset=0;
+      for(const m of value.matchAll(/https?:\/\/[^\s<>"「」]+|[＠@][A-Za-z0-9_]{1,15}(?![A-Za-z0-9_])|[#＃][\p{L}\p{M}\p{N}_]+/gu)){
+        const token=m[0];
+        const mention=/^[@＠]/.test(token);
+        if(mention&&m.index&&/[\w.]/.test(value[m.index-1]))continue;
+        const a=document.createElement('a');
+        a.textContent=token;
+        a.href=token.startsWith('http')?token:mention?
+          'https://x.com/'+token.slice(1):'https://x.com/search?q='+encodeURIComponent('#'+token.slice(1));
+        parts.push(value.slice(offset,m.index),a);
+        offset=m.index+token.length;
+      }
+      if(offset)node.replaceWith(...parts,value.slice(offset));
+    }
+  }
   function compactHeader(head,id){
     const row=head?.querySelector(':scope > .cr-pilot-attribution');
     const profile=row?.querySelector('a:first-child'),x=row?.querySelector('a:last-child');
@@ -105,7 +136,21 @@
     x.setAttribute('aria-label','元投稿をXで見る（別タブ）');
     x.target='_blank';
     x.rel='noopener noreferrer';
-    row.replaceChildren(profile,when,x);
+    if(area){
+      const logo=new Image(22,22);
+      logo.src='/assets/x-logo-white.png';
+      logo.alt='X';
+      logo.className='cr-x-logo';
+      const links=document.createElement('div');
+      links.className='cr-post-links';
+      const stamp=x.cloneNode(false);
+      stamp.removeAttribute('aria-label');
+      stamp.className='cr-stamp';
+      stamp.append(when);
+      links.append(stamp,x);
+      row.replaceChildren(profile,logo,links);
+      head.addEventListener('click',openPost);
+    }else row.replaceChildren(profile,when,x);
     head.classList.add('cr-compact-head');
     head.replaceChildren(row);
   }
@@ -138,6 +183,7 @@
     const source=new Map();
     for(const card of sourceCards){
       const t=card.querySelector('.local-text'); if(!t)continue;
+      if(area)linkText(t);
       source.set(card.dataset.crSource,t);
     }
     sourceCards.forEach(c=>c.remove());
@@ -151,7 +197,10 @@
     more.className='cr-source-more';
     more.type='button'; more.textContent='さらに表示'; more.hidden=true;
     more.setAttribute('aria-expanded','false');
-    if(area)rail.before(box);
+    if(area){
+      rail.before(box);
+      box.addEventListener('click',openPost);
+    }
     else rail.after(box);
     let current,frame=0;
     const shown=()=>Array.from(rail.children).filter(x=>x.getClientRects().length&&x.dataset.crSource);
@@ -180,6 +229,12 @@
         current=id;
         setOpen(false);
         const header=grouped?storeHeaders.get(id):null;
+        if(header){
+          const group=rail.closest('.store-group');
+          const count=group.querySelector('.cr-post-counter');
+          if(count)header.querySelector('.cr-post-links').append(count);
+          group.classList.add('cr-has-author');
+        }
         box.replaceChildren(...(header?[header,text,more]:[text,more]));
         more.setAttribute('aria-controls',text.id);
       }
