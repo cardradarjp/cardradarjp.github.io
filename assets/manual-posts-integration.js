@@ -110,6 +110,9 @@
       const items = await response.json();
       const cards = [];
       items.slice().sort((a,b) => String(b.registeredAt || '').localeCompare(String(a.registeredAt || ''))).forEach(item => {
+        // Keep archived manual Dragon Star items in storage, not in the live list.
+        const isDragonStar = /^(ドラスタ|ドラゴンスター)/.test(normalizeName(item?.store));
+        if (isDragonStar && /^\d{4}-\d{2}-\d{2}/.test(item?.registeredAt || '') && item.registeredAt.slice(0,10) < '2026-12-20') return;
         if (!item?.statusId || document.querySelector(`[data-manual-post="true"][data-status="${CSS.escape(String(item.statusId))}"]`)) return;
         const group = findStoreGroup(item.store);
         const rail = group?.querySelector('.store-post-carousel');
