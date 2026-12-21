@@ -228,6 +228,11 @@
     .cr-grid-original>.modal-image{display:block!important;width:auto!important;max-width:100%!important;height:auto!important;max-height:68vh!important;margin-inline:auto}
     .cr-grid-active{display:block!important;overflow:hidden!important;width:100%!important;min-width:0!important;max-width:100%!important;box-sizing:border-box;--cr-grid-h:min(54vh,500px)}
     .cr-grid-active>img,.cr-grid-active>.landscape-split,.cr-grid-active>.landscape-mode-switch,.cr-grid-active>.landscape-hint,.cr-grid-active>.scroll-progress{display:none!important}
+    #storeView .store-group[data-brand="dragonstar"] .store-table-slice-card[data-store-table-slice-for]{display:none!important}
+    #storeView .store-post-image[data-cr-split-owner] > .landscape-split,
+    #storeView .store-post-image[data-cr-split-owner] > .landscape-mode-switch,
+    #timelineModalImageWrap:is(.cr-grid-active,.cr-grid-original) > .landscape-split,
+    #modalImageWrap:is(.cr-grid-active,.cr-grid-original) > .landscape-split{display:none!important}
     .cr-grid-tiles{display:grid;grid-auto-flow:column;grid-auto-columns:100%;align-items:stretch;gap:8px;width:100%;max-width:100%;min-width:0;height:var(--cr-grid-h);padding:4px 5px 8px;box-sizing:border-box;overflow-x:auto;overflow-y:hidden;overscroll-behavior-x:contain;scroll-snap-type:x mandatory;scroll-padding-inline:5px;-webkit-overflow-scrolling:touch}
     .cr-grid-part{display:flex;flex-direction:column;align-items:center;justify-content:center;min-width:0;max-width:100%;overflow:hidden;scroll-snap-align:start;scroll-snap-stop:always;text-align:center}
     .cr-grid-crop{aspect-ratio:var(--cr-tile-ratio);width:min(100%,calc((var(--cr-grid-h) - 32px) * var(--cr-tile-ratio)));max-height:calc(var(--cr-grid-h) - 32px);flex:none;background-repeat:no-repeat;background-color:#111923}
@@ -253,6 +258,17 @@
     new MutationObserver(()=>{if(modalImage.complete)render();}).observe(modalImage,{attributes:true,attributeFilter:['src']});
   }
 
+  // Prevent older split code from leaving a second strip or extra cards.
+  const owners=new Set();
+  const cleanLegacy=target=>{
+    target.dataset.storeTableMode='original';
+    target.classList.remove('is-landscape','landscape-mode-original','landscape-mode-half','landscape-mode-quarter','landscape-mode-table');
+    for(const elem of target.querySelectorAll(':scope > .landscape-split, :scope > .landscape-mode-switch'))elem.remove();
+  };
+  const cleanupGroup=group=>{
+    group.querySelectorAll('.store-table-slice-card[data-store-table-slice-for]').forEach(n=>n.remove());
+    group.querySelectorAll('.store-post-image[data-cr-split-owner]').forEach(cleanLegacy);
+  };
   // Add missing choices to the existing Dragon Star store dropdowns.
   if(area)for(const pick of document.querySelectorAll('.store-group[data-brand="dragonstar"] .store-split-picker select')){
     const item=pick.closest('.store-image-item');
@@ -260,6 +276,11 @@
     const img=target?.querySelector(':scope > img');
     if(!img||pick.dataset.crGridReady==='1')continue;
     pick.dataset.crGridReady='1';
+    pick.removeAttribute('onchange');
+    target.dataset.crSplitOwner='1';
+    const group=pick.closest('.store-group[data-brand="dragonstar"]');
+    if(group)owners.add(group);
+    cleanLegacy(target);
     const labels={row3:'side3',grid2x2:'quad',grid3x2:'six'};
     for(const option of pick.options){if(labels[option.value])option.textContent=byMode.get(labels[option.value])[1];}
     for(const mode of ['side2','stack2','stack3','eight'])pick.add(new Option(byMode.get(mode)[1],'cr-'+mode));
@@ -271,8 +292,21 @@
     const storeMode=()=>pick.value==='original'?'auto':(labels[pick.value]||pick.value.replace(/^cr-/,''));
     pick.addEventListener('change',event=>{
       event.stopImmediatePropagation();event.stopPropagation();
+      cleanLegacy(target);
       apply(target,img,storeMode());
     },true);
-    img.addEventListener('load',()=>{if(pick.value!=='original')apply(target,img,storeMode());});
+    img.addEventListener('load',()=>{cleanLegacy(target);if(pick.value!=='original')apply(target,img,storeMode());});
+  }
+  for(const group of owners){
+    cleanupGroup(group);
+    const watch=new MutationObserver(changes=>{
+      for(const change of changes){
+        if(Array.from(change.addedNodes).some(n=>n.nodeType===1&&(n.matches('.store-table-slice-card,.landscape-split,.landscape-mode-switch')||n.querySelector('.store-table-slice-card,.landscape-split,.landscape-mode-switch')))){
+          cleanupGroup(group);
+          break;
+        }
+      }
+    });
+    watch.observe(group.querySelector('.store-post-carousel')||group,{childList:true,subtree:true});
   }
 })();
