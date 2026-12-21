@@ -1,0 +1,85 @@
+name: CardRadar authorized sealed delta
+on:
+  push:
+    branches: [cardradar-delta-20261221-evening]
+    paths: ['.github/workflows/cardradar-delta-20261221-evening.yml']
+permissions: {}
+concurrency:
+  group: cardradar-delta-20261221-evening
+  cancel-in-progress: false
+jobs:
+  trial:
+    if: ${{ github.run_attempt == '1' && github.event.before == '9f7496a3a52cd994449933546e5e574e7bb9e9bb' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - name: Read only the approved window and seal the response
+        env:
+          X_TOKEN: ${{ secrets.CARDRADAR_X_BEARER_TOKEN }}
+        shell: bash
+        run: |
+          umask 077
+          d="$(mktemp -d "$RUNNER_TEMP/cardradar-delta.XXXXXXXX")"
+          trap 'rm -f "$d/owner-cert.pem" "$d/receipt.gz" "$d/sealed.der" "$d/probe.der"; rmdir "$d"' EXIT
+          cat >"$d/owner-cert.pem" <<'CERT'
+          -----BEGIN CERTIFICATE-----
+          MIIEJTCCAo2gAwIBAgIUcerAOuS3ZndCUD/XEplO2F+6TZYwDQYJKoZIhvcNAQEL
+          BQAwIjEgMB4GA1UEAwwXQ2FyZFJhZGFyIHByaXZhdGUgZGVsdGEwHhcNMjYxMjIx
+          MTIwOTU0WhcNMjYxMjIzMTIwOTU0WjAiMSAwHgYDVQQDDBdDYXJkUmFkYXIgcHJp
+          dmF0ZSBkZWx0YTCCAaIwDQYJKoZIhvcNAQEBBQADggGPADCCAYoCggGBALTGavlZ
+          svcg0de0NN5SCpdk3ZsxaAfethw529uw8tq2FUYF7P9p/UPTjbI56tQcSE617RVm
+          bJnDUyTIpI5vRyK/DzNTcWzJ2IS+SIc8Xh8chLD7c02+QJbem0okz3S5lhx3z5v+
+          /qKNTzHHsLT12JdxW6P3DjhnqoLzoTdWHW7Tbh6cVyJmTbe/ZGnmCMwuGsfP3/fA
+          1KAPe7nqVGiA1vRPLjOrLJ0TGzEVfWWrwFvsu2d4+7vn1yG3UsxQ2fA51zwj/D9V
+          qQLzHvmoR2b2uo1HimXYZRincZ4aRP6qxMbHC4kFOWMUluNkwxxYNlGzoVvWmCQJ
+          2gD+Db/ezYDNKQyEsFXcBWqN1fq8X46oQoxIT7NUuYDs+yQX4A4WSFyExu3r9LCX
+          gw3VRUOC0fogUjknEcrv5qXc558bonOM2bpNLMtpF8bkNDYwakY9F3MX/ynvvaLt
+          oUiN27LGpHE+tY8d6ZkfH6IZsOIvCJRCjbeHvA5OzRLfK1USd+eM8Z6EbwIDAQAB
+          o1MwUTAdBgNVHQ4EFgQUEN3zaFShs/uSZpJEK3nNmJHo16AwHwYDVR0jBBgwFoAU
+          EN3zaFShs/uSZpJEK3nNmJHo16AwDwYDVR0TAQH/BAUwAwEB/zANBgkqhkiG9w0B
+          AQsFAAOCAYEAVXlZJsplZbfxUKPCjTWwThPAzNZ2xvCs6jV15cucVMRvxzt+cdit
+          ZR56trW8KHNgw0BUnA0T/8hXBa/vw7QoAruIt2xpBmuS81Ea7VAwumz4Iv9ucSOQ
+          huB1XNw+OJaV2ric6slX8tPr1FNStpePShn1KeUXBZ4k+zFf+BocOSFVPnctFjIV
+          gLJGOadNCIHKryfdU/bXheg1D1MC43hQmrL5///R6PZ+BUcUNs0GSuPsChQQVhwr
+          kB1qJwAYGACy1Rcv3cg60mCiqpSRVCE8UnOMQMFkA0NDcF8pqggY0sHMmMMm6mgH
+          tqQRAZQ4hzOL0kC9cMup73MvpZMkd7Sy8Rm5lOSh9rfUTkhUd1B5tCYVksfLkn12
+          /YUeh34GtOW7rVJJj2UDE39eE0GrT/7PfA1khixTjqGODasU3LfeNsHCkPT5ZCL1
+          K00LpkVooQizgIYD3YnH4yRdExto5xqEniVlF+ROgD02dsxWpBfLYe0rxn22g4UT
+          KbArlILv3pPX
+          -----END CERTIFICATE-----
+          CERT
+          printf test | openssl cms -encrypt -binary -aes-256-gcm -outform DER -out "$d/probe.der" "$d/owner-cert.pem"
+          python3 - "$d/receipt.gz" <<'PYRUN'
+          import gzip, json, os, sys
+          from datetime import datetime, timezone
+          from urllib.parse import urlencode
+          from urllib.request import build_opener, HTTPRedirectHandler, Request
+          from urllib.error import HTTPError
+          class NoRedirect(HTTPRedirectHandler):
+              def redirect_request(self, *args, **kwargs):
+                  return None
+          params = json.loads('{"query": "(from:ds_nipponbashi OR from:ds_nipponbashi2 OR from:ds_nipponbashi3) (ポケカ OR ポケモンカード OR Pokemon) (買取 OR 買取表 OR WANTED OR 買取募集 OR 最低保証) has:images -is:retweet", "max_results": 10, "sort_order": "recency", "start_time": "2026-12-21T06:15:05Z", "end_time": "2026-12-21T12:03:00Z", "expansions": "attachments.media_keys,author_id", "tweet.fields": "author_id,created_at,attachments,referenced_tweets,note_tweet", "media.fields": "type,url,width,height", "user.fields": "name,username,profile_image_url,protected"}')
+          expires_at = datetime.strptime('2026-12-21T12:24:54Z', '%Y-%m-%dT%H:%M:%SZ').replace(tzinfo=timezone.utc)
+          token = os.environ.get('X_TOKEN','').strip()
+          if not token or datetime.now(timezone.utc)>=expires_at:
+              sys.exit('Credential missing or authorization expired: no request sent')
+          if params['max_results'] != 10:
+              sys.exit('Unexpected planned limit: no request sent')
+          q = Request('https://api.x.com/2/tweets/search/recent?'+urlencode(params),
+                      headers={'Authorization':'Bearer '+token})
+          try:
+              with build_opener(NoRedirect()).open(q, timeout=25) as response:
+                  payload = json.load(response)
+          except HTTPError as error:
+              sys.exit(f'One request returned HTTP {error.code}; no retry')
+          except Exception:
+              sys.exit('One request failed; no retry')
+          if not isinstance(payload,dict):
+              sys.exit('Invalid reply; no retry')
+          with gzip.open(sys.argv[1],'wt',encoding='utf-8') as output:
+              json.dump({'params':params,'payload':payload,'requests':1},output,ensure_ascii=False)
+          print('One request completed; encrypted receipt follows')
+          PYRUN
+          openssl cms -encrypt -binary -aes-256-gcm -in "$d/receipt.gz" -outform DER -out "$d/sealed.der" "$d/owner-cert.pem"
+          rm -f "$d/receipt.gz"
+          base64 -w 1800 "$d/sealed.der" | awk '{printf "CRSEALED:%05d:%s\n", NR, $0}'
