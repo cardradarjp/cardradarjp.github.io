@@ -147,166 +147,309 @@
     sync();
   }
 })();
-// Offer more views through one selector; crops use the original image directly.
+
+// Restore the separately reviewed photo geometry. Post captions remain below the photo.
 (() => {
   'use strict';
   const area=location.pathname==='/osaka-nihonbashi.html';
-  if(!area&&!/^\/stores\/dragonstar-[a-z\d-]+\.html$/.test(location.pathname))return;
-  const definitions=[
-    ['side2','左右に2分割',2,1],
-    ['stack2','上下に2分割',1,2],
-    ['side3','左右に3分割',3,1],
-    ['stack3','上下に3分割',1,3],
-    ['quad','2列×2段（4分割）',2,2],
-    ['six','3列×2段（6分割）',3,2],
-    ['eight','4列×2段（8分割）',4,2]
-  ];
-  const byMode=new Map(definitions.map(x=>[x[0],x]));
-  const states=new WeakMap();
-  function getTiles(cols,rows){
-    return Array.from({length:cols*rows},(_,n)=>{
-      const x=n%cols,y=Math.floor(n/cols);
-      return {x:cols===1?50:x/(cols-1)*100, y:rows===1?50:y/(rows-1)*100};
-    });
-  }
-  function apply(target,img,mode){
-    const before=states.get(target);
-    if(mode==='auto'||!img){
-      before?.rail?.remove();states.delete(target);
-      target.classList.remove('cr-grid-original','cr-grid-active');return;
-    }
-    if(mode==='original'){
-      before?.rail?.remove();states.delete(target);
-      target.classList.remove('cr-grid-active');target.classList.add('cr-grid-original');return;
-    }
-    const kind=byMode.get(mode);
+  const detail=/^\/stores\/dragonstar-(?:nihonbashi-[23])\.html$/.test(location.pathname);
+  if(!area&&!detail)return;
+  const railCss=document.createElement('style');
+  railCss.textContent="/* Match the original store card sizing; let the next slide's edge peek through. */\n@media (max-width: 600px) {\n  .timeline-images.post-photo-rail > .timeline-image {\n    flex-basis:min(86vw, 430px, calc(100% - 12px));\n    width:min(86vw, 430px, calc(100% - 12px));\n    max-width:min(86vw, 430px, calc(100% - 12px));\n  }\n  #timelineView .timeline-list,\n  .store-timeline-list { min-width:0; grid-template-columns:minmax(0,1fr); }\n  .post-with-source-rail .timeline-image > img {\n    width:100%; height:auto; box-sizing:border-box; object-fit:contain;\n  }\n}\n\n@media (max-width: 600px) {\n  /* Preserve the 86vw look but also leave a glimpse in narrower containers. */\n  #storeView .store-group[data-brand=\"dragonstar\"] .store-post-card {\n    flex-basis:min(86vw, 430px, calc(100% - 5px)) !important;\n    width:min(86vw, 430px, calc(100% - 5px)) !important;\n    min-width:min(86vw, 430px, calc(100% - 5px)) !important;\n    max-width:min(86vw, 430px, calc(100% - 5px)) !important;\n  }\n}\n\n@media (max-width: 600px) {\n  /* Fill the existing card, not the viewport. Keep the full image in its own ratio. */\n  #storeView .store-group[data-brand=\"dragonstar\"] .store-post-image:not(.is-landscape),\n  #storeView .store-group[data-brand=\"dragonstar\"] .store-post-image.is-landscape.landscape-mode-original {\n    width:100% !important;\n    box-sizing:border-box;\n  }\n  #storeView .store-group[data-brand=\"dragonstar\"] .store-post-image:not(.is-landscape) > img,\n  #storeView .store-group[data-brand=\"dragonstar\"] .store-post-image.is-landscape.landscape-mode-original > img {\n    flex:0 0 auto;\n    width:100%;\n    height:auto;\n    max-height:none;\n    box-sizing:border-box;\n  }\n}\n\n/* Give the verified composite one buy list per slide without stretching it. */\n#storeView .store-group[data-brand=\"dragonstar\"] .store-post-image.landscape-mode-table:has(:is(.table-split-mode-grid4x2,.table-split-mode-grid2x1)) {\n  height:auto;\n}\n#storeView .store-group[data-brand=\"dragonstar\"] .store-post-image.landscape-mode-table :is(.table-split-mode-grid4x2,.table-split-mode-grid2x1) {\n  height:auto;\n}\n#storeView .store-group[data-brand=\"dragonstar\"] .store-post-image.landscape-mode-table :is(.table-split-mode-grid4x2,.table-split-mode-grid2x1) .table-split-frame {\n  flex:0 0 auto;\n  min-height:0;\n  height:auto;\n}\n\n#storeView .store-group[data-brand=\"dragonstar\"] .store-image-controls.store-split-picker {\n  display:grid;\n  grid-template-columns:auto minmax(0,1fr);\n  align-items:center;\n  gap:10px;\n  margin-inline:6px;\n  font-size:.875rem;\n  color:#d8d6cb;\n}\n.store-group[data-brand=\"dragonstar\"] .store-split-picker select {\n  appearance:none;\n  width:100%;\n  min-height:38px;\n  padding:.35rem 2rem .35rem .7rem;\n  border:1px solid rgba(232,228,210,.36);\n  border-radius:8px;\n  background:linear-gradient(45deg,transparent 50%,#d8d6cb 50%) calc(100% - 15px) 50%/5px 5px no-repeat,\n    linear-gradient(135deg,#d8d6cb 50%,transparent 50%) calc(100% - 10px) 50%/5px 5px no-repeat,#111212;\n  color:#f3f1e8;\n  font:inherit;\n  font-size:1rem;\n  color-scheme:dark;\n  cursor:pointer;\n}\n.store-group[data-brand=\"dragonstar\"] .store-split-picker select:focus-visible {outline:2px solid #c2e7fd;outline-offset:2px}\n\n.modal-toolbar {display:flex;align-items:center;justify-content:space-between;gap:8px}\n.modal-zoom-toggle {\n  min-height:44px;padding:.35rem .75rem;border:1px solid #6d7379;\n  border-radius:8px;background:#23282f;color:#f1f5f9;font:inherit;cursor:pointer;\n}\n.modal-zoom-toggle[hidden]{display:none}\n.modal.tapped-photo-viewer .modal-image-wrap {\n  max-height: min(70svh, 920px);\n  overscroll-behavior:contain;\n  touch-action:pan-x pan-y pinch-zoom;\n}\n.modal.tapped-photo-viewer .modal-image-wrap > .modal-image {\n  display:block !important;width:100%;max-width:none;height:auto;object-fit:contain;\n}\n.modal.tapped-photo-viewer .modal-image-wrap > :is(.landscape-split,.landscape-mode-switch,.landscape-hint) {\n  display:none !important;\n}\n.modal.tapped-photo-viewer.tapped-photo-zoomed .modal-image-wrap > .modal-image {width:200%}\n@media(max-width:600px){\n  .modal.tapped-photo-viewer{padding:8px}\n  .modal.tapped-photo-viewer .modal-inner{padding:8px}\n}\n\n.post-body-card[hidden], .post-source-shortcut button[hidden] {display:none !important}\n.post-source-shortcut:has(button[hidden]) {display:none}\n.cr-offline-pilot {margin:12px auto;padding:.6rem .9rem;border:1px solid #84673a;border-radius:8px;background:#211a0e;color:#fff2d5;font-size:.9375rem}\n\n.offline-fixture-viewer :is(#timelineModalTweetLink,#modalTweetLink,button[onclick=\"loadTweetEmbed()\"]){display:none !important}\n";
+  document.head.append(railCss);
+  const handled=new WeakSet();
+  function getStableLandscapeMetrics(img){
     const width=img.naturalWidth||Number(img.getAttribute('width'));
     const height=img.naturalHeight||Number(img.getAttribute('height'));
-    if(!kind||!(width>0)||!(height>0))return;
-    const [,_name,cols,rows]=kind;
-    let uri=img.currentSrc||img.src;
-    if(typeof getHighResImageUrl==='function')uri=getHighResImageUrl(uri)||uri;
-    let u;
-    try{u=new URL(uri,location.href);}catch{return;}
-    if(u.protocol!=='https:'||u.hostname!=='pbs.twimg.com'||!u.pathname.startsWith('/media/'))return;
-    if(before?.mode===mode&&before?.src===u.href)return;
-    const rail=document.createElement('div');
-    rail.className='cr-grid-tiles';
-    rail.tabIndex=0;
-    rail.setAttribute('role','group');
-    rail.setAttribute('aria-label',_name+'。横に送ると次の部分が見られます');
-    const ratio=width*rows/(height*cols);
-    const pts=getTiles(cols,rows);
-    for(const [idx,pos] of pts.entries()){
-      const part=document.createElement('div');
-      part.className='cr-grid-part';
-      part.style.setProperty('--cr-tile-ratio',String(ratio));
-      const crop=document.createElement('div');
-      crop.className='cr-grid-crop';
-      crop.style.backgroundImage='url('+JSON.stringify(u.href)+')';
-      crop.style.backgroundSize=(cols*100)+'% '+(rows*100)+'%';
-      crop.style.backgroundPosition=pos.x+'% '+pos.y+'%';
-      crop.setAttribute('role','img');
-      const alt='分割 '+(idx+1)+' / '+pts.length;
-      crop.setAttribute('aria-label',alt);
-      const count=document.createElement('span');count.className='cr-grid-num';count.textContent=alt;
-      part.append(crop,count);
-      rail.append(part);
+    return {ratio:width>0&&height>0?width/height:1,
+      sourceUrl:(typeof getHighResImageUrl==='function'?getHighResImageUrl(img.getAttribute('src')):null)||img.getAttribute('src')};
+  }
+  function getLandscapeMode(){return 'original';}
+  function isDragonstarStoreViewImage(target){return handled.has(target);}
+  function renderLandscapeModeSwitch(target){target.querySelector(':scope > .landscape-mode-switch')?.remove();}
+  function syncStoreTableControls(target,mode){
+    const select=target.closest('.store-image-item')?.querySelector('.store-split-picker select');
+    if(select&&select.value!==mode)select.value=mode;
+  }
+  let nextRefresh=0;
+  function notifyRail(){
+    if(nextRefresh)return;
+    nextRefresh=requestAnimationFrame(()=>{
+      nextRefresh=0;
+      if(typeof applyFilters==='function')applyFilters();
+      else if(typeof setupScrollIndicators==='function')setupScrollIndicators();
+    });
+  }
+function getDragonstarTableGrid(mode) {
+  if (mode === "grid2x1") return { cols: 2, rows: 1, className: "table-split-mode-grid2x1" };
+  if (mode === "grid4x2") return { cols: 4, rows: 2, className: "table-split-mode-grid4x2" };
+  if (mode === "grid2x2") return { cols: 2, rows: 2, className: "table-split-mode-grid2x2" };
+  if (mode === "grid3x2") return { cols: 3, rows: 2, className: "table-split-mode-grid3x2" };
+  return { cols: 3, rows: 1, className: "table-split-mode-row3" };
+}
+
+function getStoreTableSliceKey(card) {
+  if (!card) return "";
+  if (!card.dataset.storeTableSliceKey) {
+    card.dataset.storeTableSliceKey = `storeTable_${Math.random().toString(36).slice(2)}`;
+  }
+  return card.dataset.storeTableSliceKey;
+}
+
+function clearStoreTableRailSlices(target) {
+  const card = target?.closest(".store-post-card");
+  const carousel = card?.closest(".store-post-carousel");
+  if (!card || !carousel) return;
+  const key = card.dataset.storeTableSliceKey;
+  if (!key) return;
+  carousel.querySelectorAll(`[data-store-table-slice-for="${key}"]`).forEach(item => item.remove());
+}
+
+function makeStoreTableSliceHtml(sourceUrl, grid, ratio, index, x, y) {
+  const total = grid.cols * grid.rows;
+  return `
+    <div class="landscape-slice store-table-slice" style="--table-cols:${grid.cols}; --table-rows:${grid.rows}; --table-slice-ratio:${((ratio * grid.rows) / grid.cols).toFixed(4)}; --table-bg-x:${x}%; --table-bg-y:${y}%; --table-image:url('${sourceUrl}')">
+      <span class="landscape-slice-label">表${index} / ${total}</span>
+      <span class="landscape-slice-frame table-split-frame"><span class="table-split-slice" aria-hidden="true"></span></span>
+    </div>`;
+}
+
+function makeStoreLandscapeSliceHtml(sourceUrl, label, sliceClass) {
+  return `
+    <div class="landscape-slice ${sliceClass}">
+      <span class="landscape-slice-label">${label}</span>
+      <span class="landscape-slice-frame"><img src="${sourceUrl}" alt=""></span>
+    </div>`;
+}
+
+function renderStoreLandscapeRailSlices(target, mode, sourceUrl, slices) {
+  const card = target?.closest(".store-post-card");
+  const carousel = card?.closest(".store-post-carousel");
+  if (!card || !carousel) return;
+  clearStoreTableRailSlices(target);
+  const key = getStoreTableSliceKey(card);
+  const actionHtml = card.querySelector(".store-post-actions")?.outerHTML || "";
+  const baseMeta = card.querySelector(".store-post-meta")?.textContent?.trim() || "";
+  const modeClass = mode === "quarter" ? "landscape-mode-quarter" : "landscape-mode-half";
+  let insertAfter = card;
+  slices.slice(1).forEach(slice => {
+    const clone = document.createElement("article");
+    clone.className = "store-post-card store-table-slice-card";
+    Object.entries(card.dataset).forEach(([name, value]) => {
+      clone.dataset[name] = value;
+    });
+    clone.dataset.storeTableSliceFor = key;
+    clone.innerHTML = `
+      <div class="store-post-meta">${baseMeta} / ${slice.label}</div>
+      <div class="store-image-item" data-brand-id="${target.dataset.brandId || ""}" data-shop-slug="${target.dataset.shopSlug || ""}">
+        <div class="timeline-image store-post-image store-table-slice-image is-landscape ${modeClass}" role="button" tabindex="0" onclick="${target.getAttribute("onclick") || ""}" onkeydown="${target.getAttribute("onkeydown") || ""}">
+          <div class="landscape-split store-view-landscape-split">
+            ${makeStoreLandscapeSliceHtml(sourceUrl, slice.label, slice.className)}
+          </div>
+        </div>
+      </div>
+      ${actionHtml}
+    `;
+    insertAfter.insertAdjacentElement("afterend", clone);
+    insertAfter = clone;
+  });
+}
+
+function renderStoreTableRailSlices(target, grid, ratio, sourceUrl, slices) {
+  const card = target?.closest(".store-post-card");
+  const carousel = card?.closest(".store-post-carousel");
+  if (!card || !carousel) return;
+  clearStoreTableRailSlices(target);
+  const key = getStoreTableSliceKey(card);
+  const actionHtml = card.querySelector(".store-post-actions")?.outerHTML || "";
+  const baseMeta = card.querySelector(".store-post-meta")?.textContent?.trim() || "";
+  let insertAfter = card;
+  slices.slice(1).forEach(slice => {
+    const clone = document.createElement("article");
+    clone.className = "store-post-card store-table-slice-card";
+    Object.entries(card.dataset).forEach(([name, value]) => {
+      clone.dataset[name] = value;
+    });
+    clone.dataset.storeTableSliceFor = key;
+    clone.innerHTML = `
+      <div class="store-post-meta">${baseMeta} / 表${slice.index} / ${slices.length}</div>
+      <div class="store-image-item" data-brand-id="${target.dataset.brandId || ""}" data-shop-slug="${target.dataset.shopSlug || ""}">
+        <div class="timeline-image store-post-image store-table-slice-image is-landscape landscape-mode-table" role="button" tabindex="0" onclick="${target.getAttribute("onclick") || ""}" onkeydown="${target.getAttribute("onkeydown") || ""}">
+          <div class="landscape-split store-view-landscape-split ${grid.className}">
+            ${makeStoreTableSliceHtml(sourceUrl, grid, ratio, slice.index, slice.x, slice.y)}
+          </div>
+        </div>
+      </div>
+      ${actionHtml}
+    `;
+    clone.querySelectorAll(".landscape-slice-label").forEach(label => label.remove());
+    insertAfter.insertAdjacentElement("afterend", clone);
+    insertAfter = clone;
+  });
+}
+
+function renderLandscapeView(target, img) {
+  const savedMode = getLandscapeMode();
+  const { ratio, sourceUrl } = getStableLandscapeMetrics(img);
+  const isStoreViewImage = target.classList.contains("store-post-image");
+  const isDragonstarTableImage = isDragonstarStoreViewImage(target);
+  // This verified photo contains four columns by two rows of separate buy lists.
+  const eightTables = isDragonstarTableImage && target.dataset.verifiedTableGrid === "4x2";
+  if (isDragonstarTableImage && ratio >= 1.35) {
+    const picker = target.closest(".store-image-item")?.querySelector(".store-split-picker select");
+    if (picker) {
+      if (!picker.querySelector('[value="grid2x1"]')) {
+        picker.options[0].after(new Option("左右2分割", "grid2x1"));
+      }
+      if (eightTables && !picker.querySelector('[value="grid4x2"]')) {
+        picker.add(new Option("4列×2段", "grid4x2"));
+      }
     }
-    rail.addEventListener('click',e=>e.stopPropagation());
-    before?.rail?.remove();
-    target.classList.remove('cr-grid-original');
-    target.classList.add('cr-grid-active');
-    img.after(rail);
-    states.set(target,{src:u.href,mode,rail});
   }
-  const style=document.createElement('style');
-  style.textContent=`
-    .cr-grid-field{display:flex;align-items:center;justify-content:center;gap:.5rem;margin:.4rem auto .5rem;font-size:.86rem}
-    .cr-grid-field select{font:inherit;min-height:36px;max-width:70%;color:#edf4fb;background:#1d252d;border:1px solid #627283;border-radius:7px;padding:3px 8px;color-scheme:dark}
-    .modal-image-wrap.cr-grid-controls>.landscape-mode-switch,.modal-image-wrap.cr-grid-controls>.landscape-hint{display:none!important}
-    .cr-grid-original>.modal-image{display:block!important;width:auto!important;max-width:100%!important;height:auto!important;max-height:68vh!important;margin-inline:auto}
-    .cr-grid-active{display:block!important;overflow:hidden!important;width:100%!important;min-width:0!important;max-width:100%!important;box-sizing:border-box;--cr-grid-h:min(54vh,500px)}
-    .cr-grid-active>img,.cr-grid-active>.landscape-split,.cr-grid-active>.landscape-mode-switch,.cr-grid-active>.landscape-hint,.cr-grid-active>.scroll-progress{display:none!important}
-    #storeView .store-group[data-brand="dragonstar"] .store-table-slice-card[data-store-table-slice-for]{display:none!important}
-    #storeView .store-post-image[data-cr-split-owner] > .landscape-split,
-    #storeView .store-post-image[data-cr-split-owner] > .landscape-mode-switch,
-    #timelineModalImageWrap:is(.cr-grid-active,.cr-grid-original) > .landscape-split,
-    #modalImageWrap:is(.cr-grid-active,.cr-grid-original) > .landscape-split{display:none!important}
-    .cr-grid-tiles{display:grid;grid-auto-flow:column;grid-auto-columns:100%;align-items:stretch;gap:8px;width:100%;max-width:100%;min-width:0;height:var(--cr-grid-h);padding:4px 5px 8px;box-sizing:border-box;overflow-x:auto;overflow-y:hidden;overscroll-behavior-x:contain;scroll-snap-type:x mandatory;scroll-padding-inline:5px;-webkit-overflow-scrolling:touch}
-    .cr-grid-part{display:flex;flex-direction:column;align-items:center;justify-content:center;min-width:0;max-width:100%;overflow:hidden;scroll-snap-align:start;scroll-snap-stop:always;text-align:center}
-    .cr-grid-crop{aspect-ratio:var(--cr-tile-ratio);width:min(100%,calc((var(--cr-grid-h) - 32px) * var(--cr-tile-ratio)));max-height:calc(var(--cr-grid-h) - 32px);flex:none;background-repeat:no-repeat;background-color:#111923}
-    .cr-grid-num{display:block;margin-top:2px;font-size:.74rem;line-height:1.2;color:inherit}
-    #storeView .store-post-image.cr-grid-active{--cr-grid-h:min(50vh,400px);width:100%!important;min-width:0!important;max-width:100%!important;max-height:none!important;height:auto!important}
-  `;
-  document.head.append(style);
-
-  // Single shared menu in the image viewer, not controls on each timeline photo.
-  const modal=document.getElementById(area?'timelineModalImageWrap':'modalImageWrap');
-  const modalImage=modal?.querySelector(':scope > .modal-image');
-  if(modalImage&&!modal.classList.contains('cr-grid-controls')){
-    modal.classList.add('cr-grid-controls');
-    const label=document.createElement('label');label.className='cr-grid-field';label.textContent='分割';
-    const select=document.createElement('select');
-    select.setAttribute('aria-label','画像の分割');
-    select.add(new Option('自動','auto'));select.add(new Option('元画像','original'));
-    for(const [mode,name] of definitions)select.add(new Option(name,mode));
-    label.append(select);modal.before(label);
-    const render=()=>apply(modal,modalImage,select.value);
-    select.addEventListener('change',render);
-    modalImage.addEventListener('load',render);
-    new MutationObserver(()=>{if(modalImage.complete)render();}).observe(modalImage,{attributes:true,attributeFilter:['src']});
+  const storeTableMode = isDragonstarTableImage
+    ? (target.dataset.storeTableManual === "true" ? target.dataset.storeTableMode : (eightTables ? "grid4x2" : (ratio >= 1.35 ? "grid2x2" : "original")))
+    : "";
+  const mode = isDragonstarTableImage
+    ? (storeTableMode === "original" ? "original" : "table")
+    : (isStoreViewImage ? (target.dataset.storeLandscapeMode || (ratio >= 1.35 ? "half" : "original"))
+    : (target.matches(".timeline-image") ? (target.dataset.feedLandscapeMode || "half") : (savedMode === "table" ? "half" : savedMode)));
+  target.classList.toggle("landscape-mode-original", mode === "original");
+  target.classList.toggle("landscape-mode-half", mode === "half");
+  target.classList.toggle("landscape-mode-quarter", mode === "quarter");
+  target.classList.toggle("landscape-mode-table", mode === "table");
+  renderLandscapeModeSwitch(target, mode);
+  if (isDragonstarTableImage) syncStoreTableControls(target, storeTableMode);
+  let split = target.querySelector(".landscape-split");
+  if (!split) {
+    split = document.createElement("div");
+    split.className = "landscape-split";
+    img.insertAdjacentElement("afterend", split);
   }
+  split.classList.toggle("store-view-landscape-split", target.classList.contains("store-post-image"));
+  split.classList.remove("table-split-mode-row3", "table-split-mode-grid3x2", "table-split-mode-grid2x2", "table-split-mode-grid4x2", "table-split-mode-grid2x1");
+  if (mode === "original") {
+    clearStoreTableRailSlices(target);
+    split.innerHTML = "";
+    return;
+  }
+  if (mode === "table") {
+    const grid = getDragonstarTableGrid(storeTableMode);
+    split.classList.add(grid.className);
+    split.style.setProperty("--table-cols", grid.cols);
+    split.style.setProperty("--table-rows", grid.rows);
+    split.style.setProperty("--table-slice-ratio", ((ratio * grid.rows) / grid.cols).toFixed(4));
+    split.style.removeProperty("--landscape-panel-ratio");
+    const slices = [];
+    for (let row = 0; row < grid.rows; row += 1) {
+      for (let col = 0; col < grid.cols; col += 1) {
+        const index = row * grid.cols + col + 1;
+        const x = grid.cols === 1 ? 0 : (col / (grid.cols - 1)) * 100;
+        const y = grid.rows === 1 ? 0 : (row / (grid.rows - 1)) * 100;
+        slices.push({ index, x, y });
+      }
+    }
+    split.innerHTML = makeStoreTableSliceHtml(sourceUrl, grid, ratio, slices[0].index, slices[0].x, slices[0].y);
+    if (isDragonstarTableImage) renderStoreTableRailSlices(target, grid, ratio, sourceUrl, slices);
+    return;
+  }
+  clearStoreTableRailSlices(target);
+  if (mode === "quarter") {
+    split.style.setProperty("--landscape-panel-ratio", ratio.toFixed(4));
+    const labels = isStoreViewImage
+      ? ["4分割：左上", "4分割：右上", "4分割：左下", "4分割：右下"]
+      : ["左上", "右上", "左下", "右下"];
+    const quarterSlices = [
+      { label: labels[0], className: "is-top-left" },
+      { label: labels[1], className: "is-top-right" },
+      { label: labels[2], className: "is-bottom-left" },
+      { label: labels[3], className: "is-bottom-right" },
+    ];
+    split.innerHTML = isStoreViewImage
+      ? makeStoreLandscapeSliceHtml(sourceUrl, quarterSlices[0].label, quarterSlices[0].className)
+      : quarterSlices.map(slice => makeStoreLandscapeSliceHtml(sourceUrl, slice.label, slice.className)).join("");
+    if (isStoreViewImage) renderStoreLandscapeRailSlices(target, "quarter", sourceUrl, quarterSlices);
+    return;
+  }
+  split.style.removeProperty("--landscape-panel-ratio");
+  const halfLabels = isStoreViewImage ? ["2分割：左", "2分割：右"] : ["左半分", "右半分"];
+  const halfSlices = [
+    { label: halfLabels[0], className: "is-left" },
+    { label: halfLabels[1], className: "is-right" },
+  ];
+  split.innerHTML = isStoreViewImage
+    ? makeStoreLandscapeSliceHtml(sourceUrl, halfSlices[0].label, halfSlices[0].className)
+    : halfSlices.map(slice => makeStoreLandscapeSliceHtml(sourceUrl, slice.label, slice.className)).join("");
+  if (isStoreViewImage) renderStoreLandscapeRailSlices(target, "half", sourceUrl, halfSlices);
+}
 
-  // Prevent older split code from leaving a second strip or extra cards.
-  const owners=new Set();
-  const cleanLegacy=target=>{
-    target.dataset.storeTableMode='original';
-    target.classList.remove('is-landscape','landscape-mode-original','landscape-mode-half','landscape-mode-quarter','landscape-mode-table');
-    for(const elem of target.querySelectorAll(':scope > .landscape-split, :scope > .landscape-mode-switch'))elem.remove();
+function setupTappedPhotoZoom(id, postUrl){
+  const modal=document.getElementById(id);
+  const useZoom=approvedRailURLs.has(postUrl);
+  const toggle=modal.querySelector('.modal-zoom-toggle');
+  const wrap=modal.querySelector('.modal-image-wrap');
+  modal.classList.toggle('tapped-photo-viewer',useZoom);
+  modal.classList.toggle('offline-fixture-viewer',approvedRailURLs.get(postUrl)===true);
+  modal.classList.remove('tapped-photo-zoomed');
+  toggle.hidden=!useZoom;
+  toggle.textContent='2倍表示';
+  toggle.setAttribute('aria-pressed','false');
+  wrap.scrollLeft=0;
+  wrap.scrollTop=0;
+  toggle.onclick=()=>{
+    const zoomed=modal.classList.toggle('tapped-photo-zoomed');
+    toggle.setAttribute('aria-pressed',String(zoomed));
+    toggle.textContent=zoomed?'全体に戻す':'2倍表示';
+    if(!zoomed){wrap.scrollLeft=0;wrap.scrollTop=0;}
   };
-  const cleanupGroup=group=>{
-    group.querySelectorAll('.store-table-slice-card[data-store-table-slice-for]').forEach(n=>n.remove());
-    group.querySelectorAll('.store-post-image[data-cr-split-owner]').forEach(cleanLegacy);
-  };
-  // Add missing choices to the existing Dragon Star store dropdowns.
-  if(area)for(const pick of document.querySelectorAll('.store-group[data-brand="dragonstar"] .store-split-picker select')){
-    const item=pick.closest('.store-image-item');
+}
+
+  if(area)for(const select of document.querySelectorAll('.store-group[data-brand="dragonstar"] .store-split-picker select')){
+    const item=select.closest('.store-image-item');
     const target=item?.querySelector('.store-post-image');
     const img=target?.querySelector(':scope > img');
-    if(!img||pick.dataset.crGridReady==='1')continue;
-    pick.dataset.crGridReady='1';
-    pick.removeAttribute('onchange');
-    target.dataset.crSplitOwner='1';
-    const group=pick.closest('.store-group[data-brand="dragonstar"]');
-    if(group)owners.add(group);
-    cleanLegacy(target);
-    const labels={row3:'side3',grid2x2:'quad',grid3x2:'six'};
-    for(const option of pick.options){if(labels[option.value])option.textContent=byMode.get(labels[option.value])[1];}
-    for(const mode of ['side2','stack2','stack3','eight'])pick.add(new Option(byMode.get(mode)[1],'cr-'+mode));
-    const selected=pick.value;
-    const order=['original','cr-side2','cr-stack2','row3','cr-stack3','grid2x2','grid3x2','cr-eight'];
-    for(const key of order){const option=Array.from(pick.options).find(o=>o.value===key);if(option)pick.add(option);}
-    pick.value=selected;
-    // Route the old and new split modes through the same contained rail.
-    const storeMode=()=>pick.value==='original'?'auto':(labels[pick.value]||pick.value.replace(/^cr-/,''));
-    pick.addEventListener('change',event=>{
-      event.stopImmediatePropagation();event.stopPropagation();
-      cleanLegacy(target);
-      apply(target,img,storeMode());
-    },true);
-    img.addEventListener('load',()=>{cleanLegacy(target);if(pick.value!=='original')apply(target,img,storeMode());});
-  }
-  for(const group of owners){
-    cleanupGroup(group);
-    const watch=new MutationObserver(changes=>{
-      for(const change of changes){
-        if(Array.from(change.addedNodes).some(n=>n.nodeType===1&&(n.matches('.store-table-slice-card,.landscape-split,.landscape-mode-switch')||n.querySelector('.store-table-slice-card,.landscape-split,.landscape-mode-switch')))){
-          cleanupGroup(group);
-          break;
-        }
-      }
+    if(!img)continue;
+    handled.add(target);
+    if(img.getAttribute('src')==="https://pbs.twimg.com/media/HZ-_LqUW4AIJ8Kw.jpg")target.dataset.verifiedTableGrid='4x2';
+    select.removeAttribute('onchange');
+    const redraw=()=>{
+      target.classList.add('is-landscape');
+      renderLandscapeView(target,img);
+    };
+    select.addEventListener('change',e=>{
+      e.stopPropagation();
+      const allowed=['original','row3','grid3x2','grid2x2','grid4x2','grid2x1'];
+      target.dataset.storeTableManual='true';
+      target.dataset.storeTableMode=allowed.includes(select.value)?select.value:'original';
+      redraw();notifyRail(target);
     });
-    watch.observe(group.querySelector('.store-post-carousel')||group,{childList:true,subtree:true});
+    if(!(img.complete&&img.naturalWidth))img.addEventListener('load',()=>{redraw();notifyRail(target);},{once:true});
+    redraw();
+  }
+  if(area&&typeof applyFilters==='function')applyFilters();
+
+  const approvedRailURLs=new Map();
+  for (const link of document.querySelectorAll('.cr-compact-head .cr-pilot-time')) approvedRailURLs.set(link.href,false);
+  const modalId=area?'timelineMediaModal':'mediaModal', modal=document.getElementById(modalId);
+  const wrapId=area?'timelineModalImageWrap':'modalImageWrap';
+  const modalClose=modal?.querySelector('.modal-close');
+  const modalLink=document.getElementById(area?'timelineModalTweetLink':'modalTweetLink');
+  const realImg=document.getElementById(area?'timelineModalImage':'modalImage');
+  if(modal&&modalClose&&modalLink&&realImg){
+    const toolbar=document.createElement('div');toolbar.className='modal-toolbar';
+    const zoom=document.createElement('button');zoom.className='modal-zoom-toggle';zoom.type='button';
+    zoom.setAttribute('aria-controls',wrapId);zoom.setAttribute('aria-pressed','false');zoom.hidden=true;
+    modalClose.before(toolbar);toolbar.append(zoom,modalClose);
+    let last='';
+    const sync=()=>{
+      if(!modal.classList.contains('open')){last='';return;}
+      const key=modalLink.href+'|'+realImg.src;
+      if(last===key)return;
+      last=key;
+      setupTappedPhotoZoom(modalId,modalLink.href);
+    };
+    const observer=new MutationObserver(sync);
+    observer.observe(modal,{attributes:true,attributeFilter:['class']});
+    observer.observe(modalLink,{attributes:true,attributeFilter:['href']});
+    observer.observe(realImg,{attributes:true,attributeFilter:['src']});
   }
 })();
