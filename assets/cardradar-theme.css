@@ -2528,3 +2528,13 @@ main {
     object-fit: contain;
   }
 }
+
+/* Legacy buyback cards: keep the source links, not separate zoom affordances. */
+.timeline-image > .zoom-badge,
+.image-card > .zoom-badge,
+.timeline-actions > button[onclick^="openTimelineMedia("],
+.timeline-actions > button[onclick^="openMedia("],
+.store-post-actions > button[onclick^="openTimelineMedia("],
+.store-post-actions > button[onclick^="openMedia("] {
+  display: none !important;
+}
