@@ -153,13 +153,13 @@
   const area=location.pathname==='/osaka-nihonbashi.html';
   if(!area&&!/^\/stores\/dragonstar-[a-z\d-]+\.html$/.test(location.pathname))return;
   const definitions=[
-    ['side2','左右2分割',2,1],
-    ['stack2','上下2分割',1,2],
-    ['side3','横3列',3,1],
-    ['stack3','縦3段',1,3],
-    ['quad','2列×2段',2,2],
-    ['six','3列×2段',3,2],
-    ['eight','4列×2段',4,2]
+    ['side2','左右に2分割',2,1],
+    ['stack2','上下に2分割',1,2],
+    ['side3','左右に3分割',3,1],
+    ['stack3','上下に3分割',1,3],
+    ['quad','2列×2段（4分割）',2,2],
+    ['six','3列×2段（6分割）',3,2],
+    ['eight','4列×2段（8分割）',4,2]
   ];
   const byMode=new Map(definitions.map(x=>[x[0],x]));
   const states=new WeakMap();
@@ -260,7 +260,13 @@
     const img=target?.querySelector(':scope > img');
     if(!img||pick.dataset.crGridReady==='1')continue;
     pick.dataset.crGridReady='1';
+    const labels={row3:'side3',grid2x2:'quad',grid3x2:'six'};
+    for(const option of pick.options){if(labels[option.value])option.textContent=byMode.get(labels[option.value])[1];}
     for(const mode of ['side2','stack2','stack3','eight'])pick.add(new Option(byMode.get(mode)[1],'cr-'+mode));
+    const selected=pick.value;
+    const order=['original','cr-side2','cr-stack2','row3','cr-stack3','grid2x2','grid3x2','cr-eight'];
+    for(const key of order){const option=Array.from(pick.options).find(o=>o.value===key);if(option)pick.add(option);}
+    pick.value=selected;
     pick.addEventListener('change',event=>{
       if(!pick.value.startsWith('cr-')){apply(target,img,'auto');return;}
       event.stopImmediatePropagation();event.stopPropagation();
