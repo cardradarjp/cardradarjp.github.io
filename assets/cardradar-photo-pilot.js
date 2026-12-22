@@ -318,13 +318,46 @@ function clearStoreTableRailSlices(target) {
     posterLayouts.set(key, {"mode": "mixed", "size": [2172, 2560], "boxes": [[0, 0, 543, 768], [543, 0, 1086, 768], [1086, 0, 1629, 768], [1629, 0, 2172, 768], [0, 768, 543, 1536], [543, 768, 1086, 1536], [1086, 768, 1629, 1536], [1629, 768, 2172, 1536], [0, 1536, 362, 2048], [362, 1536, 724, 2048], [724, 1536, 1086, 2048], [1086, 1536, 1448, 2048], [1448, 1536, 1810, 2048], [1810, 1536, 2172, 2048], [0, 2048, 362, 2560], [362, 2048, 724, 2560], [724, 2048, 1086, 2560], [1086, 2048, 1448, 2560], [1448, 2048, 1810, 2560], [1810, 2048, 2172, 2560]]});
   }
 
+// Join only complete, adjacent 2x2 rectangles. Keep the original on any mismatch.
+function overview(layout) {
+  const columns = {grid4x2:[4,4], notice:[2,2], mixed:[4,4,6,6]}[layout?.mode];
+  if (!columns) return null;
+  const {boxes,size:[width,height]} = layout;
+  const notice = layout.mode === 'notice' ? boxes.at(-1) : null;
+  const edge = notice ? notice[0] : width;
+  if (notice && (notice[1] !== 0 || notice[2] !== width || notice[3] !== height)) return null;
+  const groups = [];
+  let offset = 0, top = 0;
+  for (let row = 0; row < columns.length; row += 2) {
+    const count = columns[row];
+    const middle = boxes[offset]?.[3], bottom = boxes[offset + count]?.[3];
+    if (!(top < middle && middle < bottom && bottom <= height)) return null;
+    let left = 0;
+    for (let col = 0; col < count; col++) {
+      const a = boxes[offset + col], b = boxes[offset + count + col];
+      if (!a || !b || a[0] !== left || b[0] !== left || a[2] !== b[2] ||
+          a[2] <= left || a[1] !== top || a[3] !== middle ||
+          b[1] !== middle || b[3] !== bottom) return null;
+      if (col % 2 === 0) groups.push([left,top,a[2],bottom]);
+      else groups.at(-1)[2] = a[2];
+      left = a[2];
+    }
+    if (left !== edge) return null;
+    offset += 2 * count;
+    top = bottom;
+  }
+  if (top !== height || offset + Number(!!notice) !== boxes.length) return null;
+  if (notice) groups.push(notice);
+  return {mode:'auto', size:layout.size, boxes:groups};
+}
+
 function panels(mode, layout, ratio) {
   if(layout?.mode===mode){
     const [w,h]=layout.size;
     return layout.boxes.map(([left,top,right,bottom],i)=>{
       const width=right-left, height=bottom-top;
       return {index:i+1,cols:w/width,rows:h/height,ratio:width/height,
-        x:left*100/(w-width),y:top*100/(h-height)};
+        x:width===w?0:left*100/(w-width),y:height===h?0:top*100/(h-height)};
     });
   }
   const {cols,rows}=getDragonstarTableGrid(mode);
@@ -428,6 +461,8 @@ function removePhotoOpen(node){
     const url=new URL(img.src,location.href);
     const key=url.hostname==='pbs.twimg.com'&&url.pathname.match(/^\/media\/([\w-]+)(?:\.jpg)?$/)?.[1];
     const layout=posterLayouts.get(key);
+    const standard=overview(layout);
+    select.prepend(new Option('自動','auto'));
     if(layout?.mode==='mixed')select.add(new Option('20表','mixed'));
     if(layout?.mode==='notice')select.add(new Option('4表＋案内','notice'));
     let chosen, lastRatio;
@@ -455,12 +490,12 @@ function removePhotoOpen(node){
       lastRatio=ratio;
       const wide=ratio>=1.35;
       if(wide&&!select.querySelector('[value="grid2x1"]')){
-        select.options[0].after(new Option('左右2分割','grid2x1'));
+        select.querySelector('[value=original]').after(new Option('左右2分割','grid2x1'));
         if(layout?.mode==='grid4x2')select.add(new Option('4列×2段','grid4x2'));
       }
-      select.value=chosen||layout?.mode||'original';
+      select.value=chosen||'auto';
       picker.querySelector('.cr-mode-label').textContent=select.selectedOptions[0].textContent;
-      const split=select.value!=='original';
+      const split=select.value==='auto' ? !!standard : select.value!=='original';
       if(store)clearStoreTableRailSlices(target);
       else while(target.nextElementSibling?.hasAttribute('data-feed-panel'))target.nextElementSibling.remove();
       target.querySelector(':scope > .landscape-split')?.remove();
@@ -471,7 +506,7 @@ function removePhotoOpen(node){
       piece.textContent='';
       if(!split)return;
       const grid={className:'table-split-mode-'+select.value};
-      const slices=panels(select.value,layout,ratio);
+      const slices=panels(select.value,select.value==='auto'?standard:layout,ratio);
       piece.textContent='分割 1/'+slices.length;
       function draw(panel,slice){
         const frame=document.createElement('div');
