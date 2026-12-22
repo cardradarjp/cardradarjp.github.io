@@ -357,7 +357,7 @@ function panels(mode, layout, ratio) {
     return layout.boxes.map(([left,top,right,bottom],i)=>{
       const width=right-left, height=bottom-top;
       return {index:i+1,cols:w/width,rows:h/height,ratio:width/height,
-        x:left*100/(w-width),y:top*100/(h-height)};
+        x:width===w?0:left*100/(w-width),y:height===h?0:top*100/(h-height)};
     });
   }
   const {cols,rows}=getDragonstarTableGrid(mode);
