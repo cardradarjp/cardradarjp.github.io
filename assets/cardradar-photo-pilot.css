@@ -156,7 +156,7 @@
 }
 #timelineView [data-cardradar-pilot] .table-split-frame{
   aspect-ratio:var(--table-slice-ratio);margin:auto;
-  width:min(100%,calc(min(58vh,440px)*var(--table-slice-ratio)));
+  width:100%;
 }
 #timelineView [data-cardradar-pilot] .table-split-slice{
   display:block;width:100%;height:100%;
@@ -222,11 +222,33 @@
 .cr-category[data-type=x_post_box]{color:#bedbf2;background:#213443}
 .cr-category[data-type=x_post_psa]{color:#e4c9ed;background:#36263c}
 .cr-piece:empty{display:none}
+/* The transparent system select remains the only interactive control. */
+.cr-tools .cr-mode{
+  position:relative;display:flex;align-items:center;justify-content:center;
+  margin-left:auto;flex:none;width:94px;height:34px;border-radius:6px;
+  background:#1b1d1d;color:#eeeee9;font:400 13px/1.2 system-ui,sans-serif;
+}
+.cr-mode-label{display:flex;align-items:center;gap:8px;transform:translateX(2px);pointer-events:none}
+.cr-mode-label::after{
+  content:"";width:9px;height:6px;
+  background:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 10 6'%3E%3Cpath d='M1 1l4 4 4-4' fill='none' stroke='%23ddd' stroke-width='1.4'/%3E%3C/svg%3E") center/contain no-repeat;
+}
 #storeView .store-group[data-brand=dragonstar] .cr-tools select,
 #timelineView [data-cardradar-pilot] .cr-tools select{
-  min-width:0;width:94px;min-height:34px;margin-left:auto;
-  border:0;border-radius:5px;padding:0;background-color:#202222;
-  color:#f4f2e9;color-scheme:dark;font:inherit;font-size:13px;
+  position:absolute;inset:0;margin:0;padding:0;border:0;
+  width:100%;height:100%;min-height:0;opacity:0;cursor:pointer;
+  font-size:16px;color-scheme:dark;
+}
+.cr-mode:focus-within{outline:2px solid #c2e7fd;outline-offset:1px}
+#timelineView [data-cardradar-pilot] .post-photo-rail>.timeline-image,
+#storeView .cr-has-author .store-post-card{background:transparent}
+#storeView .cr-has-author .store-post-image.is-landscape.landscape-mode-table,
+#storeView .cr-has-author .store-post-image.is-landscape.landscape-mode-table .landscape-split,
+#storeView .cr-has-author .store-post-image.is-landscape.landscape-mode-table .table-split-frame{
+  height:auto;min-height:0;max-height:none;
+}
+#storeView .cr-has-author .store-post-image.is-landscape.landscape-mode-table .table-split-frame{
+  flex:none;width:100%;
 }
 
 /* Only replace a shop heading when a saved author identifies the branch. */
@@ -242,11 +264,3 @@
 }
 .cr-post-links .cr-stamp{color:inherit;text-decoration:none}
 :is(#storeView,#timelineView) .cr-post-links .cr-pilot-time{margin:0}
-:is(#storeView,#timelineView) .cr-tools select,
-#storeView .store-group[data-brand=dragonstar] .cr-tools select,
-#timelineView [data-cardradar-pilot] .cr-tools select{
-  -webkit-appearance:none;appearance:none;box-sizing:border-box;
-  text-align:center;text-align-last:center;padding-inline:14px;
-  background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 10 6'%3E%3Cpath d='M1 1l4 4 4-4' fill='none' stroke='%23ddd' stroke-width='1.4'/%3E%3C/svg%3E");
-  background-position:right 4px center;background-repeat:no-repeat;background-size:9px 6px;
-}

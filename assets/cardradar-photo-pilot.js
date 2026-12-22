@@ -300,16 +300,49 @@ function clearStoreTableRailSlices(target) {
   carousel.querySelectorAll(`[data-store-table-slice-for="${key}"]`).forEach(item => item.remove());
 }
 
-function makeStoreTableSliceHtml(sourceUrl, grid, ratio, index, x, y) {
-  const total = grid.cols * grid.rows;
+// Generated from saved pixels by tools/poster_layouts.py. Unknown media stays whole.
+  const posterLayouts = new Map();
+  for(const key of ["HaCoqyrXMAAljZN", "HaCorL1XwAA2hfa", "HaBkAhjXcAArs8d", "HaBkA2eXoAA0l1E", "HZ-j0kEXsAEUSDM", "HZ-j09CXwAAOovu", "HZ9fFWNWwAA9jQa", "HZ9fFrXWMAAQ8in"]){
+    posterLayouts.set(key, {"mode": "grid4x2", "size": [2560, 1810], "boxes": [[0, 0, 640, 905], [640, 0, 1280, 905], [1280, 0, 1920, 905], [1920, 0, 2560, 905], [0, 905, 640, 1810], [640, 905, 1280, 1810], [1280, 905, 1920, 1810], [1920, 905, 2560, 1810]]});
+  }
+  for(const key of ["HaCorfUXsAAcAui", "HaBkBKhXkAAYXT2", "HZ-j1XyWgAA1v8d", "HZ9fF9uWIAAzFox"]){
+    posterLayouts.set(key, {"mode": "notice", "size": [2560, 1810], "boxes": [[0, 0, 640, 905], [640, 0, 1280, 905], [0, 905, 640, 1810], [640, 905, 1280, 1810], [1280, 0, 2560, 1810]]});
+  }
+  for(const key of ["HaCa9ElWQAALS9d", "HaCa9Y2WgAAcYHX", "HaCa93JWUAAqfS3", "HaBkAklWoAAnX3O", "HaBkA5wXUAApadA", "HaBkBZAWAAAFeKP", "HZ-_LAsXkAAxYrD", "HZ-_LW7W0AAG-BO", "HZ-_L1eXkAEJrMu", "HZ-IQMXWEAA3s54", "HZ-IQfnWgAAKsUG", "HZ-IQ9DXgAAuROE", "HZ9RUBvWUAEVjVl", "HZ9RUUlXYAAFE12", "HZ9RUw1WoAAtsKA"]){
+    posterLayouts.set(key, {"mode": "grid2x2", "size": [800, 1130], "boxes": [[0, 0, 400, 566], [400, 0, 800, 566], [0, 566, 400, 1130], [400, 566, 800, 1130]]});
+  }
+  for(const key of ["HaCa9s_X0AA5o2t", "HaBkBN5WAAAhCQ7", "HZ-_LqUW4AIJ8Kw", "HZ-IQySWsAEfW1j", "HZ9RUnAX0AA2g6b"]){
+    posterLayouts.set(key, {"mode": "grid4x2", "size": [800, 564], "boxes": [[0, 0, 200, 283], [200, 0, 400, 283], [400, 0, 600, 283], [600, 0, 800, 283], [0, 283, 200, 564], [200, 283, 400, 564], [400, 283, 600, 564], [600, 283, 800, 564]]});
+  }
+  for(const key of ["HZ9ZcquWgAAGM5y"]){
+    posterLayouts.set(key, {"mode": "mixed", "size": [2172, 2560], "boxes": [[0, 0, 543, 768], [543, 0, 1086, 768], [1086, 0, 1629, 768], [1629, 0, 2172, 768], [0, 768, 543, 1536], [543, 768, 1086, 1536], [1086, 768, 1629, 1536], [1629, 768, 2172, 1536], [0, 1536, 362, 2048], [362, 1536, 724, 2048], [724, 1536, 1086, 2048], [1086, 1536, 1448, 2048], [1448, 1536, 1810, 2048], [1810, 1536, 2172, 2048], [0, 2048, 362, 2560], [362, 2048, 724, 2560], [724, 2048, 1086, 2560], [1086, 2048, 1448, 2560], [1448, 2048, 1810, 2560], [1810, 2048, 2172, 2560]]});
+  }
+
+function panels(mode, layout, ratio) {
+  if(layout?.mode===mode){
+    const [w,h]=layout.size;
+    return layout.boxes.map(([left,top,right,bottom],i)=>{
+      const width=right-left, height=bottom-top;
+      return {index:i+1,cols:w/width,rows:h/height,ratio:width/height,
+        x:left*100/(w-width),y:top*100/(h-height)};
+    });
+  }
+  const {cols,rows}=getDragonstarTableGrid(mode);
+  return Array.from({length:cols*rows},(_,i)=>({
+    index:i+1,cols,rows,ratio:ratio*rows/cols,
+    x:(i%cols)*100/(cols-1),y:Math.floor(i/cols)*100
+  }));
+}
+
+function makeStoreTableSliceHtml(sourceUrl, {cols,rows,ratio,x,y,index}, total) {
   return `
-    <div class="landscape-slice store-table-slice" style="--table-cols:${grid.cols}; --table-rows:${grid.rows}; --table-slice-ratio:${((ratio * grid.rows) / grid.cols).toFixed(4)}; --table-bg-x:${x}%; --table-bg-y:${y}%; --table-image:url('${sourceUrl}')">
+    <div class="landscape-slice store-table-slice" style="--table-cols:${cols}; --table-rows:${rows}; --table-slice-ratio:${ratio}; --table-bg-x:${x}%; --table-bg-y:${y}%; --table-image:url('${sourceUrl}')">
       <span class="landscape-slice-label">表${index} / ${total}</span>
       <span class="landscape-slice-frame table-split-frame"><span class="table-split-slice" aria-hidden="true"></span></span>
     </div>`;
 }
 
-function renderStoreTableRailSlices(target, grid, ratio, sourceUrl, slices, addPicker) {
+function renderStoreTableRailSlices(target, grid, sourceUrl, slices, addPicker) {
   const card = target?.closest(".store-post-card");
   const carousel = card?.closest(".store-post-carousel");
   if (!card || !carousel) return;
@@ -330,7 +363,7 @@ function renderStoreTableRailSlices(target, grid, ratio, sourceUrl, slices, addP
       <div class="store-image-item" data-brand-id="${target.dataset.brandId || ""}" data-shop-slug="${target.dataset.shopSlug || ""}">
         <div class="timeline-image store-post-image store-table-slice-image is-landscape landscape-mode-table" aria-label="買取表の分割画像" style="cursor:default">
           <div class="landscape-split store-view-landscape-split ${grid.className}">
-            ${makeStoreTableSliceHtml(sourceUrl, grid, ratio, slice.index, slice.x, slice.y)}
+            ${makeStoreTableSliceHtml(sourceUrl, slice, slices.length)}
           </div>
         </div>
       </div>
@@ -369,7 +402,13 @@ function removePhotoOpen(node){
     piece.className='cr-piece';
     const select=picker.querySelector('select');
     select.setAttribute('aria-label','画像 '+index+' の分割');
-    picker.replaceChildren(category,number,piece,select);
+    const control=document.createElement('span');
+    control.className='cr-mode';
+    const label=document.createElement('span');
+    label.className='cr-mode-label';
+    label.setAttribute('aria-hidden','true');
+    control.append(label,select);
+    picker.replaceChildren(category,number,piece,control);
     picker.classList.add('cr-tools');
   }
 
@@ -386,7 +425,11 @@ function removePhotoOpen(node){
     picker.parentElement.prepend(picker);
     const select=picker.querySelector('select');
     select.removeAttribute('onchange');
-    const verified=new URL(img.src,location.href).pathname==='/media/HZ-_LqUW4AIJ8Kw.jpg';
+    const url=new URL(img.src,location.href);
+    const key=url.hostname==='pbs.twimg.com'&&url.pathname.match(/^\/media\/([\w-]+)(?:\.jpg)?$/)?.[1];
+    const layout=posterLayouts.get(key);
+    if(layout?.mode==='mixed')select.add(new Option('20表','mixed'));
+    if(layout?.mode==='notice')select.add(new Option('4表＋案内','notice'));
     let chosen, lastRatio;
 
     function change(event){
@@ -413,9 +456,10 @@ function removePhotoOpen(node){
       const wide=ratio>=1.35;
       if(wide&&!select.querySelector('[value="grid2x1"]')){
         select.options[0].after(new Option('左右2分割','grid2x1'));
-        if(verified)select.add(new Option('4列×2段','grid4x2'));
+        if(layout?.mode==='grid4x2')select.add(new Option('4列×2段','grid4x2'));
       }
-      select.value=chosen||(verified?'grid4x2':wide?'grid2x2':'original');
+      select.value=chosen||layout?.mode||'original';
+      picker.querySelector('.cr-mode-label').textContent=select.selectedOptions[0].textContent;
       const split=select.value!=='original';
       if(store)clearStoreTableRailSlices(target);
       else while(target.nextElementSibling?.hasAttribute('data-feed-panel'))target.nextElementSibling.remove();
@@ -426,21 +470,19 @@ function removePhotoOpen(node){
       const piece=picker.querySelector('.cr-piece');
       piece.textContent='';
       if(!split)return;
-      const grid=getDragonstarTableGrid(select.value);
-      const slices=Array.from({length:grid.cols*grid.rows},(_,i)=>({
-        index:i+1,x:(i%grid.cols)*100/(grid.cols-1),y:Math.floor(i/grid.cols)*100
-      }));
+      const grid={className:'table-split-mode-'+select.value};
+      const slices=panels(select.value,layout,ratio);
       piece.textContent='分割 1/'+slices.length;
       function draw(panel,slice){
         const frame=document.createElement('div');
         frame.className='landscape-split '+grid.className;
         if(store)frame.classList.add('store-view-landscape-split');
-        frame.innerHTML=makeStoreTableSliceHtml(sourceUrl,grid,ratio,slice.index,slice.x,slice.y);
+        frame.innerHTML=makeStoreTableSliceHtml(sourceUrl,slice,slices.length);
         panel.append(frame);
       }
       draw(target,slices[0]);
       if(store){
-        renderStoreTableRailSlices(target,grid,ratio,sourceUrl,slices,addPicker);
+        renderStoreTableRailSlices(target,grid,sourceUrl,slices,addPicker);
         return;
       }
       let previous=target;
