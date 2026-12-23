@@ -60,6 +60,7 @@
 
   <a class="back" href="admin-search.html">← 管理検索へ戻る</a>
 </main>
+<script src="assets/waiting-shops.js?v=151"></script>
 <script>
 (() => {
   const storeMap={
@@ -87,7 +88,7 @@
       if(!['x.com','www.x.com','twitter.com','www.twitter.com'].includes(u.hostname)) return null;
       const m=u.pathname.match(/^\/([^/]+)\/status\/(\d+)/);
       if(!m) return null;
-      return {url:`https://x.com/${m[1]}/status/${m[2]}`,account:m[1],statusId:m[2],store:storeMap[m[1]]||'その他'};
+      return {url:`https://x.com/${m[1]}/status/${m[2]}`,account:m[1],statusId:m[2],store:storeMap[m[1]]||window.cardRadarWaitingShops?.[m[1].toLowerCase()]||'その他'};
     }catch{return null}
   };
 

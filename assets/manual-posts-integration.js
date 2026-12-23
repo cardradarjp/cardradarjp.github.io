@@ -115,12 +115,24 @@
         if (isDragonStar && /^\d{4}-\d{2}-\d{2}/.test(item?.registeredAt || '') && item.registeredAt.slice(0,10) < '2026-12-20') return;
         if (!item?.statusId || document.querySelector(`[data-manual-post="true"][data-status="${CSS.escape(String(item.statusId))}"]`)) return;
         const group = findStoreGroup(item.store);
-        const rail = group?.querySelector('.store-post-carousel');
+        const account = group?.dataset.manualAccount;
+        if (account && account.toLowerCase() !== String(item.account).toLowerCase()) return;
+        let rail = group?.querySelector('.store-post-carousel');
+        if (!rail && account) {
+          rail = document.createElement('div');
+          rail.className = 'store-post-carousel';
+          group.append(rail);
+          delete group.dataset.waiting;
+          group.classList.remove('is-waiting');
+          group.querySelector('.store-status-badge')?.remove();
+          group.dataset.defaultMeta = group.dataset.expandedMeta = '手動登録';
+          group.querySelector('.store-group-meta').textContent = '手動登録';
+        }
         if (!rail) return;
         const card = makeCard(item);
         if (typeof postTime === 'function') {
           card.dataset.brand = group.dataset.brand;
-          card.dataset.search = [item.store, item.category, item.account].join(' ');
+          card.dataset.search = [item.store, item.category, account ? '@' + item.account : item.account].join(' ');
           card.dataset.rangeExpanded = '1';
           card.dataset.rangeDefault = '1';
         }

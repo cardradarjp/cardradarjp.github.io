@@ -170,7 +170,7 @@ def compile_preview(root, saved, samples, source_id, previous):
     });
     document.head.append(railScript);""")
     version = digest((page + manual + area + pilot).encode())[:20]
-    page = once(page, MANUAL + "?v=20261222-137", MANUAL + "?v=" + version)
+    page = once(page, MANUAL + "?v=20261224-151", MANUAL + "?v=" + version)
     manual = once(manual, posters.AREA + "?v=8", posters.AREA + "?v=" + version)
     area = once(area, posters.PILOT + "?v=8", posters.PILOT + "?v=" + version)
     for path, text in [(PAGE, page), ("assets/" + MANUAL, manual),
