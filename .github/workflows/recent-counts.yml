@@ -1,0 +1,67 @@
+name: Recent Counts once
+on:
+  workflow_dispatch:
+    inputs:
+      t0:
+        description: "Public UTC minute YYYY-MM-DDTHH:MM:00Z"
+        type: string
+        required: true
+      mode:
+        description: "Only one live dispatch allowed"
+        type: choice
+        options: [dry-run, live]
+        default: dry-run
+      plan_id:
+        description: "Live only - full dry-run ID, never credentials"
+        type: string
+        default: ""
+      reserve:
+        description: "USD reservation"
+        type: choice
+        options: ["0", "0.20"]
+        default: "0"
+      billing:
+        description: "Price, balance, no auto-charge or parallel use, access verified"
+        type: choice
+        options: [unchecked, checked]
+        default: unchecked
+      confirm:
+        description: "Live only - explicit one-time approval phrase"
+        type: string
+        default: ""
+
+permissions:
+  contents: read
+concurrency:
+  group: cardradar-recent-counts-158
+  cancel-in-progress: false
+
+jobs:
+  counts:
+    if: github.repository == 'cardradarjp/cardradarjp.github.io' && github.actor == 'cardradarjp' && github.ref == 'refs/heads/main' && github.run_attempt == '1'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@b4ffde65f46336ab88eb53be808477a3936bae11
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /tools/recent_counts.py
+            /tools/counts_dispatch.py
+            /tools/counts_once.py
+      - name: Check fixed code and approval
+        run: |
+          set -eu
+          sha256sum --check --strict <<'HASHES'
+          3048bd0aa8e3888f089b75adf857fb82b2d7b405c69519765c1344a57c903fcf  tools/recent_counts.py
+          dc94ceae20cae5caca7426b42b17b4ec870e8025f9a28ab5d1f51e4c925dbf1e  tools/counts_dispatch.py
+          5e9bf1d4840e842321efa6b66a98620894167381288e9c6933b538a452bbae3a  tools/counts_once.py
+          HASHES
+          python3 -ISB tools/counts_dispatch.py
+      - name: Send approved plan once
+        if: success() && inputs.mode == 'live' && github.run_attempt == '1'
+        env:
+          CARDRADAR_X_BEARER_TOKEN: ${{ secrets.CARDRADAR_X_BEARER_TOKEN }}
+        run: python3 -ISB tools/counts_dispatch.py --send
