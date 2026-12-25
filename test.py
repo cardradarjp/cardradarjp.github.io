@@ -998,6 +998,75 @@ def get_sources_by_shop(shop_slug):
     return [s for s in SOURCES if s["shop_slug"] == shop_slug]
 
 
+# Display and manual URL recognition only. No entry in SOURCES, even for --source.
+# slug, display name, X account. Shared chains can reuse an existing filter.
+WAITING_SHOPS = [
+    ("cardex", "CardeX", "pokekax"),
+    ("lhub-osaka", "LHUB大阪", "LHUB_osaka"),
+    ("meets-chuo", "MEETS オタロード中央店", "MEETS_chuo"),
+    ("pdg-osaka", "PDG Collector’s Shop 大阪オタロード店", "PDG_osaka"),
+    ("joe-nihonbashi", "カードショップJOE 日本橋店", "Cardshop_JOE_2"),
+    ("amakudari", "カードショップあまくだり", "Amakudari_cards"),
+    ("amenity-namba-2", "アメニティードリームなんば2号店", "amenity_nmb"),
+    ("pop-town", "ポップタウン", "POP_TOWN_namba"),
+    ("arashi-nihonbashi", "竜星の嵐 日本橋店", "arashi_nippon_"),
+    ("ys-namba", "イエローサブマリンなんば本店", "YS_NANBA3"),
+    ("hatti-osaka", "カードショップはっち 大阪日本橋店", "card_hatti"),
+    ("lotus-minami", "ロータス 大阪ミナミ店", "lotus_minamiten"),
+    ("ninnin-osaka-2", "ニンニン大阪日本橋2号店", "ninnnin_osaka2"),
+    ("magi-namba-marui", "magi大阪なんばマルイ店", "magi_OsakaNamba"),
+    ("magi-namba-st", "magi大阪なんば駅前店", "magi_namba_st"),
+    ("blue-rocket-namba", "Blue Rocket 大阪なんば日本橋店", "BR_osaka_namba"),
+    ("vault-osaka", "Vault大阪", "Vaultosaka"),
+    ("vault-osaka-2", "Vault大阪2nd", "Vaultosaka2nd"),
+    ("ququ-otaroad", "トレカQUQU 日本橋オタロード店", "torekaQUQU"),
+    ("ng-nihonbashi", "N×G 日本橋店", "N_G2011pokeka"),
+    ("jay-nihonbashi", "カードショップJAY 日本橋店", "cardshopjay"),
+    ("cardia", "CARDIA 日本橋本店", "cardia_jp"),
+    ("kirin-otaroad", "KIRIN オタロード店", "kirin_otaroad"),
+    ("torepi-nihonbashi", "トレぴ 日本橋店", "torepicard"),
+    ("mad-cardshop", "カードショップマッド", "MADCARDSHOP"),
+    ("rojiura-otaroad", "カードショップ路地裏 オタロード本店", "rojiuraotaroad"),
+    ("cardlabo-otaroad", "カードラボ オタロード本店", "otaro_labo"),
+    ("ninnin-osaka-15", "ニンニン大阪日本橋1.5号店", "ninnihonbashi15"),
+    ("cardlabo-namba-center", "カードラボ 販売買取センターNAMBA", "nanba2_labo"),
+    ("preyz-namba", "プレイズ なんば店", "Preyz_nanba"),
+    ("bee-honpo-osaka", "Bee本舗 大阪本店", "honpo_bee001"),
+    ("bee-honpo-battle", "Bee本舗 バトルタワー店", "honpo_bee_BT"),
+    ("homura-namba", "買取ホムラ なんば店", "homuhomu_3150"),
+    ("bianco-nihonbashi", "トレカビアンコ 大阪日本橋店", "torecabianco"),
+    ("supportchance-otaroad", "サポートチャンス オタロード店", "supportchance2"),
+    ("island-osaka", "トレカアイランド 大阪店", "tcgailand_osaka"),
+    ("toreca-infinity-first", "TORECAINFINITY -First Edition-", "torecainfinity1"),
+    ("raise", "カードショップ レイズ", "Card_Raise"),
+    ("toreca-chance", "トレカチャンス 日本橋店", "torecachance"),
+    ("furuichi-nihonbashi", "ふるいちトレカパーク日本橋店", "torepa_ponbashi"),
+    ("big-magic-namba", "BIG MAGIC なんば店", "BM_NAMBA"),
+    ("card-monster", "カードモンスター オタロード本店", "CARD__MONSTER"),
+    ("ai-ai", "買取アイアイ", "KAITORIAIAI"),
+    ("bookoff-ebisubashi", "BOOKOFF PLUS なんば戎橋店", "bookoffnmb_card"),
+    ("toreca-mirai-osaka", "トレカミライ 大阪オタロード店", "torekamirai3"),
+    ("obachan", "買取ショップオバチャン", "Obachan_kaitori"),
+]
+WAITING_BRANDS = {
+    "cardlabo": ("cardlabo", "カードラボ"),
+    "preyz": ("preyz", "プレイズ"),
+    "magi": ("magi", "magi"),
+    "bee": ("bee-honpo", "Bee本舗"),
+    "vault": ("vault-osaka", "Vault大阪"),
+}
+
+
+def waiting_shops(area_id):
+    if area_id != "osaka-nihonbashi":
+        return
+    for slug, name, account in WAITING_SHOPS:
+        brand_id, brand = WAITING_BRANDS.get(slug.split("-")[0], (slug, name))
+        yield dict(shop_slug=slug, shop_name=name, brand_id=brand_id, brand=brand,
+                   area="大阪・日本橋", area_id=area_id, sources=[], account=account,
+                   auto_fetch=False)
+
+
 def get_physical_shops(area_id):
     shops = {}
     for source in SOURCES:
@@ -1020,6 +1089,11 @@ def get_physical_shops(area_id):
 
         shops[slug]["sources"].append(source)
 
+    for shop in waiting_shops(area_id):
+        slug = shop["shop_slug"]
+        if slug in shops:
+            raise ValueError(f"Duplicate shop: {slug}")
+        shops[slug] = shop
     return list(shops.values())
 
 
@@ -1047,6 +1121,10 @@ def get_unique_brands(area_id):
             "label": source["brand"],
         })
 
+    for shop in waiting_shops(area_id):
+        if shop["brand_id"] not in seen:
+            brands.append({"id": shop["brand_id"], "label": shop["brand"]})
+            seen.add(shop["brand_id"])
     return brands
 
 
@@ -2082,7 +2160,7 @@ COMMON_CSS = ""
 CSS_VERSION = "20260719-mobile-header-unified-scale95"
 
 
-def html_shell(title, content, base_prefix="", extra_head=""):
+def html_shell(title, content, base_prefix="", extra_head="", after_theme=""):
     head_extra_html = f"{extra_head}\n" if extra_head else ""
     return f"""<!DOCTYPE html>
 <html lang="ja">
@@ -2097,7 +2175,7 @@ def html_shell(title, content, base_prefix="", extra_head=""):
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 {head_extra_html}<link rel="stylesheet" href="{base_prefix}assets/cardradar-theme.css?v={CSS_VERSION}">
-</head>
+{after_theme}</head>
 <body>
 {content}
 </body>
@@ -2310,6 +2388,11 @@ def build_area_page(posts_by_source, updated_at):
         return 3, "過去投稿あり", "is-past"
 
     for shop_index, shop in enumerate(shops):
+        waiting_account = shop.get("account", "")
+        waiting_attr = f' data-manual-account="{h(waiting_account)}"' if waiting_account else ""
+        search_name = shop["shop_name"] + " " + shop["brand"]
+        if waiting_account:
+            search_name += " @" + waiting_account
         shop_posts = [normalize_post(post) for post in all_timeline_posts if post.get("shop_slug") == shop["shop_slug"]]
         default_shop_posts, expanded_shop_posts, store_view_meta = select_store_view_posts(shop_posts)
 
@@ -2355,7 +2438,7 @@ def build_area_page(posts_by_source, updated_at):
    href="stores/{h(shop["shop_slug"])}.html"
    data-types="{h(' '.join(display_types))}"
    data-brand="{h(shop["brand_id"])}"
-   data-search="{h(shop["shop_name"] + ' ' + shop["brand"] + ' ' + type_text)}">
+   data-search="{h(search_name + ' ' + type_text)}">
   <div class="store-panel-name">{h(shop["shop_name"])}</div>
   <div class="store-panel-meta"><span class="store-status-badge {h(status_class)}">{h(status_label)}</span> {store_panel_latest} / {h(store_panel_count)}</div>
   <div class="store-panel-meta">{h(type_text)}</div>
@@ -2428,7 +2511,7 @@ def build_area_page(posts_by_source, updated_at):
 <section class="store-group is-past is-past-no-image"
   data-types="{h(' '.join(display_types))}"
   data-brand="{h(shop["brand_id"])}"
-  data-search="{h(shop["shop_name"] + ' ' + shop["brand"] + ' ' + type_text)}"
+  data-search="{h(search_name + ' ' + type_text)}"
   data-default-meta="{h(status_meta)}"
   data-expanded-meta="{h(status_meta)}"
   data-default-meta-html="{h(status_meta_html)}"
@@ -2457,11 +2540,11 @@ def build_area_page(posts_by_source, updated_at):
 <section class="store-group is-waiting"
   data-types=""
   data-brand="{h(shop["brand_id"])}"
-  data-search="{h(shop["shop_name"] + ' ' + shop["brand"])}"
+  data-search="{h(search_name)}"
   data-default-meta="{h(status_meta)}"
   data-expanded-meta="{h(status_meta)}"
   data-expanded="false"
-  data-waiting="true"
+  data-waiting="true"{waiting_attr}
 >
   <div class="store-group-header">
     <div>
@@ -2490,7 +2573,7 @@ def build_area_page(posts_by_source, updated_at):
 <section class="store-group"
   data-types="{h(' '.join(display_types))}"
   data-brand="{h(shop["brand_id"])}"
-  data-search="{h(shop["shop_name"] + ' ' + shop["brand"] + ' ' + type_text)}"
+  data-search="{h(search_name + ' ' + type_text)}"
   data-default-meta="{h(status_meta)}"
   data-expanded-meta="{h(store_view_meta["expanded_meta"])}"
   data-default-meta-html="{h(status_meta_html)}"
@@ -2589,7 +2672,7 @@ def build_area_page(posts_by_source, updated_at):
     <h1 class="area-title">NIHONBASHI</h1>
 
     <p class="area-description">
-      大阪・日本橋のポケカ買取表を、新着順・店舗別にまとめて確認できます。
+      大阪・日本橋のポケカ買取表を、新着順・店舗別にまとめて確認できます。CardRadarはXや各店舗とは独立したサービスです。買取条件は元投稿でご確認ください。
     </p>
 
     <div class="updated">LAST CHECK : {h(updated_at)}</div>
@@ -2685,7 +2768,7 @@ def build_area_page(posts_by_source, updated_at):
         <p>店舗詳細ページで過去投稿をまとめて確認できます。</p>
       </div>
       <div class="store-panel" id="storePanel">
-        {store_panel_html}
+{store_panel_html}
       </div>
     </div>
 
@@ -2901,6 +2984,7 @@ function setLandscapeMode(mode) {{
   const nextMode = ["original", "half", "quarter", "table"].includes(mode) ? mode : "half";
   localStorage.setItem("cardradarLandscapeMode", nextMode);
   document.querySelectorAll(".is-landscape").forEach(target => {{
+    if (target.closest("[data-post-photo-rail]")) return;
     const img = target.querySelector(":scope > img, :scope > .modal-image");
     if (img) renderLandscapeView(target, img);
   }});
@@ -2951,35 +3035,26 @@ function renderLandscapeModeSwitch(target, mode) {{
     controls.className = "landscape-mode-switch";
     target.appendChild(controls);
   }}
-  const isStoreViewImage = target.classList.contains("store-post-image");
-  const isDragonstarTableImage = isDragonstarStoreViewImage(target);
-  const modes = isDragonstarTableImage ? ["original", "table"] : ["original", "half", "quarter"];
-  controls.innerHTML = modes.map(item => {{
-    const labels = isDragonstarTableImage
-      ? {{ original: "元画像", table: "表ごと" }}
-      : isStoreViewImage
-        ? {{ original: "元画像", half: "2分割", quarter: "4分割" }}
-        : {{ original: "元画像", half: "縦1/2", quarter: "縦横1/4" }};
-    return `<span class="landscape-mode-button ${{item === mode ? "is-active" : ""}}" role="button" tabindex="0" data-landscape-mode="${{item}}">${{labels[item]}}</span>`;
-  }}).join("");
-  controls.querySelectorAll(".landscape-mode-button").forEach(button => {{
-    const activate = event => {{
-      event.preventDefault();
-      event.stopPropagation();
-      if (isStoreViewImage && !isDragonstarTableImage) {{
-        target.dataset.storeLandscapeMode = button.dataset.landscapeMode;
-        const img = target.querySelector(":scope > img");
-        if (img) renderLandscapeView(target, img);
-        setupScrollIndicators(target);
-        return;
-      }}
-      setLandscapeMode(button.dataset.landscapeMode);
-    }};
-    button.addEventListener("click", activate);
-    button.addEventListener("keydown", event => {{
-      if (event.key === "Enter" || event.key === " ") activate(event);
-    }});
+  // The photo pilot owns its rails. Keep the three existing legacy modes elsewhere.
+  const select = document.createElement("select");
+  select.setAttribute("aria-label", "分割");
+  for (const [value, label] of [["original", "元画像"], ["half", "左右2分割"], ["quarter", "2列×2段"]]) {{
+    select.add(new Option(label, value));
+  }}
+  select.value = mode;
+  select.addEventListener("click", event => event.stopPropagation());
+  select.addEventListener("keydown", event => event.stopPropagation());
+  select.addEventListener("change", () => {{
+    if (target.classList.contains("store-post-image")) {{
+      target.dataset.storeLandscapeMode = select.value;
+      const img = target.querySelector(":scope > img");
+      if (img) renderLandscapeView(target, img);
+      setupScrollIndicators(target);
+    }} else {{
+      setLandscapeMode(select.value);
+    }}
   }});
+  controls.replaceChildren("分割", select);
 }}
 
 function getDragonstarTableGrid(mode) {{
@@ -3339,21 +3414,46 @@ function setSort(sort) {{
   updateResultCount();
 }}
 
+// Prefer saved X timestamps. Older cards only carry the X Snowflake ID.
+const postTimes = new Map();
+function postTime(card) {{
+  const id = card.dataset.status;
+  if (!postTimes.has(id)) {{
+    const ms = /^[1-9][0-9]{{17,18}}$/.test(id) ? Number(BigInt(id) >> 22n) + 1288834974657 : 0;
+    postTimes.set(id, ms);
+  }}
+  return postTimes.get(id);
+}}
+
+function byRecency(a, b) {{
+  return postTime(b) - postTime(a);
+}}
+
+// Avoid detaching unchanged rails during tab switches and split changes.
+function orderChildren(nodes, compare) {{
+  const sorted = nodes.slice().sort(compare);
+  if (nodes.some((node, i) => node !== sorted[i])) {{
+    const parent = nodes[0].parentElement;
+    for (const node of sorted) parent.append(node);
+  }}
+  return sorted;
+}}
+
 function sortTimeline() {{
   const list = document.getElementById("timelineList");
   if (!list) return;
   const posts = Array.from(list.querySelectorAll(".timeline-post"));
   const priority = {{ box: "x_post_box", fixed: "x_post_fixed", psa: "x_post_psa", single: "x_post_single" }};
-  posts.sort((a, b) => {{
-    if (currentSort === "store") return a.dataset.store.localeCompare(b.dataset.store, "ja") || Number(b.dataset.status) - Number(a.dataset.status);
+  orderChildren(posts, (a, b) => {{
+    if (currentSort === "store") return a.dataset.store.localeCompare(b.dataset.store, "ja") || byRecency(a, b);
     if (priority[currentSort]) {{
       const aHit = a.dataset.types === priority[currentSort] ? 0 : 1;
       const bHit = b.dataset.types === priority[currentSort] ? 0 : 1;
-      return aHit - bHit || Number(b.dataset.status) - Number(a.dataset.status);
+      return aHit - bHit || byRecency(a, b);
     }}
-    return Number(b.dataset.status) - Number(a.dataset.status);
+    return byRecency(a, b);
   }});
-  posts.forEach(post => list.appendChild(post));
+
 }}
 
 function matchesItem(item, search) {{
@@ -3450,19 +3550,7 @@ function updateStoreRangeButtons() {{
   }}
 }}
 
-function isStoreCardInCurrentRange(card) {{
-  if (!card) return false;
-  const group = card.closest(".store-group");
-  if (group && group.dataset.expanded === "true") return card.dataset.rangeExpanded === "1";
-  return card.dataset.rangeDefault === "1";
-}}
-
 function updateStoreRangeVisibility() {{
-  document.querySelectorAll(".store-post-card").forEach(card => {{
-    const shouldShow = isStoreCardInCurrentRange(card);
-    card.classList.toggle("range-hidden", !shouldShow);
-    card.dataset.rangeVisible = shouldShow ? "1" : "0";
-  }});
   document.querySelectorAll(".store-group").forEach(group => {{
     const expanded = group.dataset.expanded === "true";
     const meta = expanded ? group.dataset.expandedMeta : group.dataset.defaultMeta;
@@ -3487,32 +3575,80 @@ function setStoreRangeMode(mode) {{
 
 function toggleStoreGroupExpanded(button) {{
   const group = button.closest(".store-group");
-  if (!group) return;
-  group.dataset.expanded = group.dataset.expanded === "true" ? "false" : "true";
+  const rail = button.parentElement;
+  const left = rail.scrollLeft;
+  group.dataset.expanded = "true";
   updateStoreRangeVisibility();
   applyFilters();
-  requestAnimationFrame(() => setupScrollIndicators());
+  rail.scrollLeft = left;
+}}
+
+const storeRails = new WeakMap();
+function setupStoreRail(group, rail) {{
+  const counter = document.createElement("span");
+  counter.className = "cr-post-counter";
+  group.querySelector(".store-group-title")?.append(counter);
+  const state = {{ ids: [], frame: 0 }};
+  function sync() {{
+    state.frame = 0;
+    if (!rail.clientWidth) return;
+    const start = rail.getBoundingClientRect().left + parseFloat(getComputedStyle(rail).paddingLeft);
+    let nearest, distance = Infinity;
+    for (const card of rail.querySelectorAll(".store-post-card:not(.hidden):not(.range-hidden)")) {{
+      const delta = Math.abs(card.getBoundingClientRect().left - start);
+      if (delta < distance) {{ nearest = card; distance = delta; }}
+    }}
+    const index = state.ids.indexOf(nearest?.dataset.status);
+    counter.textContent = index < 0 ? "" : `投稿 ${{index + 1}}/${{state.ids.length}}`;
+  }}
+  state.schedule = () => {{
+    if (!state.frame) state.frame = requestAnimationFrame(sync);
+  }};
+  rail.addEventListener("scroll", state.schedule, {{passive:true}});
+  if ("ResizeObserver" in window) new ResizeObserver(state.schedule).observe(rail);
+  storeRails.set(rail, state);
+  return state;
+}}
+
+function filterStore(group, search) {{
+  if (group.dataset.waiting === "true" || group.dataset.noVisiblePosts === "true") {{
+    group.classList.toggle("hidden", !matchesItem(group, search));
+    return 0;
+  }}
+  const rail = group.querySelector(".store-post-carousel");
+  if (!rail) return 0;
+  const state = storeRails.get(rail) || setupStoreRail(group, rail);
+  const cards = orderChildren(Array.from(rail.querySelectorAll(":scope > .store-post-card")), byRecency);
+  const initial = new Set(cards.filter(c => c.dataset.rangeDefault === "1").map(c => c.dataset.status));
+  const eligible = cards.filter(c => c.dataset.rangeExpanded === "1" && matchesItem(c, search));
+  state.ids = [...new Set(eligible.map(c => c.dataset.status))];
+  const limit = group.dataset.expanded === "true" ? state.ids.length : initial.size;
+  const visible = new Set(state.ids.slice(0, limit));
+  for (const card of cards) {{
+    const show = visible.has(card.dataset.status) && eligible.includes(card);
+    card.classList.toggle("range-hidden", !show);
+    card.classList.toggle("hidden", !show);
+    card.dataset.rangeVisible = show ? "1" : "0";
+  }}
+  const button = group.querySelector(".store-expand-button");
+  if (button) {{
+    if (rail.lastElementChild !== button) rail.append(button);
+    const left = state.ids.length - visible.size;
+    button.hidden = !left;
+    button.textContent = "さらに表示";
+    button.setAttribute("aria-label", `さらに表示（残り${{left}}件）`);
+  }}
+  group.classList.toggle("hidden", !visible.size);
+  state.schedule();
+  return eligible.length ? postTime(eligible[0]) : 0;
 }}
 
 function applyFilters() {{
   const search = document.getElementById("searchInput").value.trim().toLowerCase();
   document.querySelectorAll(".timeline-post").forEach(post => post.classList.toggle("hidden", !matchesItem(post, search)));
-  document.querySelectorAll(".store-group").forEach(group => {{
-    if (group.dataset.waiting === "true" || group.dataset.noVisiblePosts === "true") {{
-      group.classList.toggle("hidden", !matchesItem(group, search));
-      return;
-    }}
-    let visibleChildren = 0;
-    group.querySelectorAll(".store-post-card").forEach(card => {{
-      const rangeOk = isStoreCardInCurrentRange(card);
-      const cardMatches = rangeOk && matchesItem(card, search);
-      card.classList.toggle("range-hidden", !rangeOk);
-      card.dataset.rangeVisible = rangeOk ? "1" : "0";
-      card.classList.toggle("hidden", !cardMatches);
-      if (cardMatches) visibleChildren += 1;
-    }});
-    group.classList.toggle("hidden", visibleChildren === 0);
-  }});
+  const groups = Array.from(document.querySelectorAll("#storeGroupList > .store-group"));
+  const latest = new Map(groups.map(group => [group, filterStore(group, search)]));
+  orderChildren(groups, (a, b) => latest.get(b) - latest.get(a));
   document.querySelectorAll("#storePanel .store-panel-card").forEach(card => {{
     card.classList.toggle("hidden", !matchesItem(card, search));
   }});
@@ -3599,7 +3735,9 @@ document.addEventListener("DOMContentLoaded", () => {{
 }});
 </script>
 """
-    return html_shell("CardRadar｜大阪日本橋のポケカ買取タイムライン", content)
+    content += '\n<script src="assets/manual-posts-integration.js?v=20261224-151"></script>'
+    return html_shell("CardRadar｜大阪日本橋のポケカ買取タイムライン", content,
+                      after_theme='<link rel="stylesheet" href="assets/manual-posts-fallback-fix.css?v=20260722-2">\n')
 
 
 # =========================
@@ -3607,6 +3745,25 @@ document.addEventListener("DOMContentLoaded", () => {{
 # =========================
 
 def build_store_page(shop, posts_by_source, updated_at):
+    if shop.get("auto_fetch") is False:
+        name, account = h(shop["shop_name"]), h(shop["account"])
+        content = f"""
+<div class="page-shell">
+  <section class="hero">
+{logo_html("../")}
+    <div class="breadcrumb"><a href="../osaka-nihonbashi.html">大阪・日本橋の一覧に戻る</a></div>
+  </section>
+  <main class="store-layout">
+    <div class="store-header">
+      <h1 class="store-title">{name}</h1>
+      <p class="area-description">取得待ち</p>
+      <a href="https://x.com/{account}" target="_blank" rel="noopener noreferrer">@{account} をXで見る</a>
+    </div>
+  </main>
+</div>
+"""
+        return html_shell(f"CardRadar｜{shop['shop_name']}", content, base_prefix="../")
+
     sources = get_sources_by_shop(shop["shop_slug"])
     posts = get_posts_for_shop(posts_by_source, shop["shop_slug"])
 
@@ -4001,6 +4158,10 @@ document.addEventListener("DOMContentLoaded", () => {{
 }});
 </script>
 """
+    if shop["brand_id"] == "dragonstar":
+        slug = shop["shop_slug"]
+        script = slug if slug in {"dragonstar-nihonbashi-2", "dragonstar-nihonbashi-3"} else "pilot"
+        content += f'\n<script src="/assets/cardradar-photo-{script}.js?v=1"></script>'
     return html_shell(f"CardRadar｜{shop['shop_name']}", content, base_prefix="../")
 
 
@@ -4359,6 +4520,12 @@ def build_all_pages(posts_by_source, updated_at):
     print(f"補完表示：{'あり' if timeline_meta.get('fallback_used') else 'なし'}")
     print(f"補完後の表示投稿数：{timeline_meta.get('selected_count', 0)}件")
 
+    by_handle = {handle.lower(): name for _, name, handle in WAITING_SHOPS}
+    if len(by_handle) != len(WAITING_SHOPS):
+        raise ValueError("Duplicate waiting account")
+    Path("assets").mkdir(exist_ok=True)
+    write_file("assets/waiting-shops.js", "// Generated by test.py\nwindow.cardRadarWaitingShops = "
+               + json.dumps(by_handle, ensure_ascii=False, indent=2) + ";\n")
     write_file("index.html", build_index_page(updated_at))
     write_file("osaka.html", build_osaka_page(updated_at))
     write_file("osaka-nihonbashi.html", build_area_page(posts_by_source, updated_at))

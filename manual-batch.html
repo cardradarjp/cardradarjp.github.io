@@ -32,12 +32,13 @@
     <p class="note">GitHub画面では内容が入力済みです。「Submit new issue」を1回押してください。</p>
   </section>
 </main>
+<script src="assets/waiting-shops.js?v=151"></script>
 <script>
 (() => {
   const storeMap={ds_nipponbashi:'ドラスタ日本橋',ds_nipponbashi2:'ドラスタ日本橋2号店',ds_nipponbashi3:'ドラスタ日本橋3号店',AMTAF_SHOP:'アムタフ',cardshop_gotcha:'GOTCHA!'};
   const urls=document.getElementById('urls'),status=document.getElementById('status'),prepared=document.getElementById('prepared'),summary=document.getElementById('summary'),openGithub=document.getElementById('openGithub'),copyBody=document.getElementById('copyBody');
   let issueBody='';
-  const normalize=value=>{try{const u=new URL(value.trim());if(!['x.com','www.x.com','twitter.com','www.twitter.com'].includes(u.hostname))return null;const m=u.pathname.match(/^\/([^/]+)\/status\/(\d+)/);if(!m)return null;return{url:`https://x.com/${m[1]}/status/${m[2]}`,account:m[1],statusId:m[2],store:storeMap[m[1]]||'その他'}}catch{return null}};
+  const normalize=value=>{try{const u=new URL(value.trim());if(!['x.com','www.x.com','twitter.com','www.twitter.com'].includes(u.hostname))return null;const m=u.pathname.match(/^\/([^/]+)\/status\/(\d+)/);if(!m)return null;return{url:`https://x.com/${m[1]}/status/${m[2]}`,account:m[1],statusId:m[2],store:storeMap[m[1]]||window.cardRadarWaitingShops?.[m[1].toLowerCase()]||'その他'}}catch{return null}};
   const parse=()=>{const seen=new Set();return urls.value.split(/\r?\n/).map(normalize).filter(item=>item&&!seen.has(item.statusId)&&seen.add(item.statusId));};
   document.getElementById('prepare').addEventListener('click',()=>{status.textContent='';status.className='status';const items=parse();if(!items.length){status.textContent='有効なX投稿URLがありません。';status.className='status error';prepared.classList.remove('is-visible');return}issueBody=['CardRadar batch registration','',...items.flatMap(item=>['---',`URL: ${item.url}`,`STORE: ${item.store}`,'CATEGORY: 未分類',`ACCOUNT: ${item.account}`,`STATUS_ID: ${item.statusId}`,''])].join('\n');const title=`[CardRadar一括登録] ${items.length}件`;openGithub.href=`https://github.com/cardradarjp/cardradarjp.github.io/issues/new?title=${encodeURIComponent(title)}&body=${encodeURIComponent(issueBody)}`;summary.textContent=`${items.length}件を一括登録します。`;prepared.classList.add('is-visible');prepared.scrollIntoView({behavior:'smooth',block:'start'});});
   copyBody.addEventListener('click',async()=>{try{await navigator.clipboard.writeText(issueBody);copyBody.textContent='コピーしました';setTimeout(()=>copyBody.textContent='本文をコピー',1200)}catch{status.textContent='コピーできませんでした。';status.className='status error'}});
