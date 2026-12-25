@@ -15,7 +15,6 @@ from selected_lookup import Ledger, LIMIT, ROOT, lookup_plan, normalize, replay,
 
 # No runtime flag can unlock this revision. Bind to one approved ticket and bucket.
 APPROVED = None
-HOST = None
 PREFIX = '/cardradar/first-lookup/'
 OWNER = 'cardradarjp'
 
@@ -38,12 +37,23 @@ def exchange(method, host, path, headers, body, limit, mime=None):
         conn.close()
 
 
-def signed(url, name, deadline):
+def signed(url, name, deadline, host, bucket):
     u = urlsplit(url)
-    require(HOST and re.fullmatch(r'[a-z0-9-]+\.s3\.[a-z0-9-]+\.amazonaws\.com', HOST))
-    require(u.scheme == 'https' and u.netloc == HOST and not u.fragment and u.path == PREFIX+name)
-    params = parse_qs(u.query, strict_parsing=True)
+    require(re.fullmatch(r'[0-9a-f]{32}\.r2\.cloudflarestorage\.com', host))
+    require(re.fullmatch(r'[a-z0-9][a-z0-9-]{1,61}[a-z0-9]', bucket))
+    require(url.isascii() and not any(ord(c) <= 32 or ord(c) == 127 for c in url))
+    require(u.scheme == 'https' and u.netloc == host and '#' not in url
+            and u.path == '/'+bucket+PREFIX+name)
+    params = parse_qs(u.query, strict_parsing=True, keep_blank_values=True)
     require(all(len(v) == 1 for v in params.values()))
+    require(set(params) <= {'X-Amz-Algorithm','X-Amz-Credential','X-Amz-Date',
+                            'X-Amz-Expires','X-Amz-SignedHeaders','X-Amz-Signature',
+                            'X-Amz-Content-Sha256','x-id'})
+    require(params.get('X-Amz-Content-Sha256', ['UNSIGNED-PAYLOAD']) == ['UNSIGNED-PAYLOAD']
+            and params.get('x-id', ['PutObject']) == ['PutObject'])
+    scope = params['X-Amz-Credential'][0].split('/')
+    require(re.fullmatch('[a-zA-Z0-9]+', scope[0])
+            and scope[1:] == [params['X-Amz-Date'][0][:8], 'auto', 's3', 'aws4_request'])
     require(params['X-Amz-Algorithm'] == ['AWS4-HMAC-SHA256'] and
             params['X-Amz-SignedHeaders'] == ['host;if-none-match'] and
             re.fullmatch('[a-f0-9]{64}', params['X-Amz-Signature'][0]))
@@ -84,7 +94,9 @@ def execute(ticket, env, work):
             (env.get('PHOTOS') == 'approve-12-96MiB' and ticket['photo_rights'] is True)))
     charge = len(batch)*27
     require(type(ticket['remaining_tenths_yen']) is int and charge <= ticket['remaining_tenths_yen'] <= 6500)
-    targets = {k: signed(env[k], name, deadline.timestamp()) for k, name in
+    # Destination is pinned by the approved fingerprint, never published in Git.
+    host, bucket = ticket['r2_host'], ticket['r2_bucket']
+    targets = {k: signed(env[k], name, deadline.timestamp(), host, bucket) for k, name in
                [('RESERVE_PUT', 'reservation.json'), ('RESULT_PUT', 'result.zip')]}
     token = env['CARDRADAR_X_BEARER_TOKEN']
     require(re.fullmatch(r'[A-Za-z0-9._~%+/=-]{20,4096}', token))
@@ -94,7 +106,7 @@ def execute(ticket, env, work):
                        run=env['GITHUB_RUN_ID'], sha=env['GITHUB_SHA'], photos=photos)
     def put(key, payload):
         check_time()
-        exchange('PUT', HOST, targets[key], {'If-None-Match':'*'}, payload, 0)
+        exchange('PUT', host, targets[key], {'If-None-Match':'*'}, payload, 0)
 
     try:
         put('RESERVE_PUT', json.dumps(reservation).encode())
@@ -157,7 +169,7 @@ def execute(ticket, env, work):
 
 
 def main():
-    if not APPROVED or not HOST:
+    if not APPROVED:
         raise SystemExit('LOCKED. No transmission.')
     try:
         with tempfile.TemporaryDirectory() as tmp:

@@ -32,11 +32,14 @@ class Entry(unittest.TestCase):
                            exclusive=True, retention_checked=True, remaining_tenths_yen=27,
                            photos=False, photo_rights=False, expires=(now+timedelta(minutes=10)).isoformat())
         self.reply = req['response']
-        self.host = 'example.s3.ap-northeast-1.amazonaws.com'
+        self.host = '0'*32+'.r2.cloudflarestorage.com'
+        self.ticket.update(r2_host=self.host, r2_bucket='offline-only')
+        self.prefix = '/offline-only'+once.PREFIX
         def url(name):
-            return ('https://'+self.host+once.PREFIX+name+'?X-Amz-Algorithm=AWS4-HMAC-SHA256'
+            return ('https://'+self.host+self.prefix+name+'?X-Amz-Algorithm=AWS4-HMAC-SHA256'
                     '&X-Amz-SignedHeaders=host%3Bif-none-match&X-Amz-Expires=1800&X-Amz-Date='+
-                    now.strftime('%Y%m%dT%H%M%SZ')+'&X-Amz-Signature='+'0'*64)
+                    now.strftime('%Y%m%dT%H%M%SZ')+'&X-Amz-Signature='+'0'*64+
+                    '&X-Amz-Credential=mock%2F'+now.strftime('%Y%m%d')+'%2Fauto%2Fs3%2Faws4_request')
         self.env = dict(GITHUB_REPOSITORY='cardradarjp/cardradarjp.github.io', GITHUB_ACTOR=once.OWNER,
                         GITHUB_REF='refs/heads/main', GITHUB_EVENT_NAME='workflow_dispatch',
                         GITHUB_RUN_ATTEMPT='1', GITHUB_RUN_ID='10', GITHUB_SHA='a'*40,
@@ -69,7 +72,7 @@ class Entry(unittest.TestCase):
 
     def invoke(self):
         self.env['MEASUREMENT_TICKET'] = json.dumps(self.ticket)
-        with patch.object(once, 'APPROVED', once.fingerprint(self.ticket)), patch.object(once,'HOST', self.host), \
+        with patch.object(once, 'APPROVED', once.fingerprint(self.ticket)), \
              patch.dict(once.os.environ,self.env,clear=True), patch.object(once,'HTTPSConnection', self.connection):
             once.main()
 
@@ -84,6 +87,19 @@ class Entry(unittest.TestCase):
             self.invoke()
         self.assertFalse(self.calls)
 
+    def test_r2_scope(self):
+        original = self.env['RESERVE_PUT']
+        for old, new in [(self.host, self.host+'.example'), ('offline-only','other-bucket'),
+                         ('reservation.json','result.zip'), ('auto','us-east-1'),
+                         ('host%3Bif-none-match','host'), ('1800&','3601&'),
+                         ('%2Fs3%2F','%2Fother%2F'), ('?','?acl=public-read&'),
+                         ('?', '?X-Amz-Expires=10&')]:
+            with self.subTest(field=old):
+                self.env['RESERVE_PUT'] = original.replace(old,new)
+                with self.assertRaisesRegex(SystemExit, 'STOP'):
+                    self.invoke()
+        self.assertFalse(self.calls)
+
     def test_once(self):
         self.invoke()
         self.assertEqual(self.calls,[self.host,'api.x.com',self.host])
@@ -96,7 +112,7 @@ class Entry(unittest.TestCase):
         self.env.update(PHOTOS='approve-12-96MiB')
         self.invoke()
         self.assertEqual(self.calls,[self.host,'api.x.com','pbs.twimg.com',self.host])
-        with ZipFile(BytesIO(self.objects[once.PREFIX+'result.zip'])) as z:
+        with ZipFile(BytesIO(self.objects[self.prefix+'result.zip'])) as z:
             self.assertIsNone(z.testzip())
             data = json.loads(z.read('receipt.json'))
             digest = data['evidence']['3_1']['sha256']
