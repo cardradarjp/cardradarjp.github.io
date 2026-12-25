@@ -2,33 +2,20 @@ name: Recent Counts once
 on:
   workflow_dispatch:
     inputs:
-      t0:
-        description: "Public UTC minute YYYY-MM-DDTHH:MM:00Z"
-        type: string
-        required: true
       mode:
-        description: "Only one live dispatch allowed"
+        description: "実測は最大29試行を一度だけ明示承認（見積 USD 0.145）"
         type: choice
-        options: [dry-run, live]
+        options: [dry-run, check-only, live-approve-29]
         default: dry-run
-      plan_id:
-        description: "Live only - full dry-run ID, never credentials"
+      plan:
+        description: "dry-runは空欄。他はCOPY_PLANの次の1行のみ"
         type: string
         default: ""
-      reserve:
-        description: "USD reservation"
-        type: choice
-        options: ["0", "0.20"]
-        default: "0"
       billing:
-        description: "Price, balance, no auto-charge or parallel use, access verified"
+        description: "実測直前に単価・残高・認証・自動チャージなし・並行消費なしを確認し USD 0.20 予約"
         type: choice
-        options: [unchecked, checked]
+        options: [unchecked, checked-reserve-USD-0.20]
         default: unchecked
-      confirm:
-        description: "Live only - explicit one-time approval phrase"
-        type: string
-        default: ""
 
 permissions:
   contents: read
@@ -54,14 +41,14 @@ jobs:
       - name: Check fixed code and approval
         run: |
           set -eu
-          sha256sum --check --strict <<'HASHES'
+          sha256sum --check --strict --status <<'HASHES' || { echo 'STOP HASH'; exit 1; }
           3048bd0aa8e3888f089b75adf857fb82b2d7b405c69519765c1344a57c903fcf  tools/recent_counts.py
-          dc94ceae20cae5caca7426b42b17b4ec870e8025f9a28ab5d1f51e4c925dbf1e  tools/counts_dispatch.py
+          f1834862c05f5705831fda94ead5cb3106a936a1741bd64c66ea4c833a4b4066  tools/counts_dispatch.py
           5e9bf1d4840e842321efa6b66a98620894167381288e9c6933b538a452bbae3a  tools/counts_once.py
           HASHES
           python3 -ISB tools/counts_dispatch.py
       - name: Send approved plan once
-        if: success() && inputs.mode == 'live' && github.run_attempt == '1'
+        if: success() && inputs.mode == 'live-approve-29' && github.run_attempt == '1'
         env:
           CARDRADAR_X_BEARER_TOKEN: ${{ secrets.CARDRADAR_X_BEARER_TOKEN }}
         run: python3 -ISB tools/counts_dispatch.py --send

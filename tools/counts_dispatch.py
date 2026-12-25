@@ -1,4 +1,4 @@
-"""Single manual dispatch. No network or X credential in preflight."""
+"""Dispatch preflight. Public plan only, never echo event or environment."""
 from datetime import timedelta
 import hashlib
 import json
@@ -10,55 +10,112 @@ import sys
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import recent_counts as rc
 
-CONFIRM = "ONCE-ABCD-29"
+LIVE = "live-approve-29"
+BILLING = "checked-reserve-USD-0.20"
+CONTEXT = {
+    "GITHUB_EVENT_NAME": ("workflow_dispatch", "EVENT"),
+    "GITHUB_REPOSITORY": ("cardradarjp/cardradarjp.github.io", "REPO"),
+    "GITHUB_ACTOR": ("cardradarjp", "ACTOR"),
+    "GITHUB_REF": ("refs/heads/main", "REF"),
+    "GITHUB_RUN_ATTEMPT": ("1", "RERUN"),
+}
+
+
+class Rejected(Exception):
+    """Only literal codes from this module may be emitted."""
+
+
+def require(ok, code):
+    if not ok:
+        raise Rejected(code)
+
+
+def field(data, name, fallback, label):
+    value = data.get(name, fallback)
+    require(type(value) is str, label + "_TYPE")
+    require(value.strip() == value, label + "_SPACE")
+    return value
 
 
 def gate(env, sending):
-    rc.check(env["GITHUB_EVENT_NAME"] == "workflow_dispatch"
-             and env["GITHUB_REPOSITORY"] == "cardradarjp/cardradarjp.github.io"
-             and env["GITHUB_ACTOR"] == "cardradarjp"
-             and env["GITHUB_REF"] == "refs/heads/main"
-             and env["GITHUB_RUN_ATTEMPT"] == "1"
-             and env.get("RUNNER_DEBUG") != "1", "dispatch")
-    fields = json.loads(Path(env["GITHUB_EVENT_PATH"]).read_bytes())["inputs"]
-    rc.check(isinstance(fields, dict) and set(fields) <= {
-        "mode", "t0", "plan_id", "reserve", "billing", "confirm"}, "fields")
-    rc.check(re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:00Z",
-                          fields["t0"]), "minute")
-    t = rc.parse(fields["t0"])
-    p = rc.plan(t)
-    sha = env["GITHUB_SHA"]
-    rc.check(re.fullmatch("[a-f0-9]{40}", sha), "ref")
-    raw = json.dumps([CONFIRM, sha, p], sort_keys=True).encode()
-    plan_id = hashlib.sha256(raw).hexdigest()
-    mode = fields.get("mode", "dry-run")
-    supplied = (fields.get("plan_id", ""), fields.get("reserve", "0"),
-                fields.get("billing", "unchecked"), fields.get("confirm", ""))
+    for name, (expected, code) in CONTEXT.items():
+        require(env.get(name) == expected, code)
+    require(env.get("RUNNER_DEBUG") != "1", "DEBUG")
+    sha = env.get("GITHUB_SHA", "")
+    require(re.fullmatch("[a-f0-9]{40}", sha), "SHA")
+    try:
+        event = json.loads(Path(env["GITHUB_EVENT_PATH"]).read_bytes())
+        fields = event["inputs"]
+    except (OSError, KeyError, TypeError, ValueError):
+        raise Rejected("PAYLOAD") from None
+    require(type(fields) is dict, "PAYLOAD")
+    require(set(fields) <= {"mode", "plan", "billing"}, "FIELDS")
+    mode = field(fields, "mode", "dry-run", "MODE")
+    require(mode in ("dry-run", "check-only", LIVE), "MODE")
+    require(not sending or mode == LIVE, "NO_LIVE")
+    ticket = field(fields, "plan", "", "PLAN")
+    billing = field(fields, "billing", "unchecked", "BILLING")
+    require(billing == (BILLING if mode == LIVE else "unchecked"), "BILLING")
+
     if mode == "dry-run":
-        rc.check(not sending and supplied == ("", "0", "unchecked", ""), "dry")
+        require(not ticket, "DRY_PLAN")
+        t = rc.now().replace(second=0, microsecond=0)
     else:
-        rc.check(mode == "live" and supplied == (plan_id, "0.20", "checked", CONFIRM), "approval")
-        rc.check(t <= rc.now() < rc.parse(p["utc"]["deadline"]) - timedelta(seconds=20), "time")
-    return p, plan_id
+        require(ticket, "PLAN_EMPTY")
+        require(ticket.isascii() and not re.search(r"\s", ticket), "PLAN_CHARS")
+        require(ticket.count(".") == 2, "SEPARATOR")
+        minute, approved_sha, approved_id = ticket.split(".")
+        require(re.fullmatch(r"[0-9]{12}", minute), "T0")
+        try:
+            t = rc.parse(f"{minute[:4]}-{minute[4:6]}-{minute[6:8]}T"
+                         f"{minute[8:10]}:{minute[10:]}:00Z")
+        except (ValueError, rc.Stop):
+            raise Rejected("T0") from None
+        require(approved_sha == sha, "PLAN_SHA")
+        require(re.fullmatch("[a-f0-9]{64}", approved_id), "ID_FORMAT")
+
+    p = rc.plan(t)
+    require(p["attempts"] == 29 and p["usd"] == .145 and p["reserve_usd"] == .20,
+            "BUDGET")
+    raw = json.dumps([LIVE, BILLING, sha, p], sort_keys=True).encode()
+    plan_id = hashlib.sha256(raw).hexdigest()
+    if mode != "dry-run":
+        require(plan_id == approved_id, "PLAN_ID")
+        now = rc.now()
+        require(t <= now, "EARLY")
+        require(now < rc.parse(p["utc"]["deadline"]) - timedelta(seconds=rc.TIMEOUT),
+                "EXPIRED")
+    return mode, p, plan_id
 
 
 def main():
     attempts = []
+    phase = "PREFLIGHT_UNKNOWN"
     try:
-        rc.check(sys.argv[1:] in ([], ["--send"]), "args")
+        require(sys.argv[1:] in ([], ["--send"]), "ARGS")
         sending = bool(sys.argv[1:])
-        p, plan_id = gate(os.environ, sending)
+        mode, p, plan_id = gate(os.environ, sending)
         if not sending:
-            print(json.dumps(dict(plan_id=plan_id, utc=p["utc"], attempts=29,
-                                  estimate_usd=0.145, reserve_usd=0.20)))
+            if mode == "dry-run":
+                minute = rc.parse(p["utc"]["t0"]).strftime("%Y%m%d%H%M")
+                print(json.dumps(dict(plan_id=plan_id, utc=p["utc"], attempts=29,
+                                      estimate_usd=0.145, reserve_usd=0.20)))
+                print("COPY_PLAN")
+                print(f"{minute}.{os.environ['GITHUB_SHA']}.{plan_id}")
+            else:
+                print("CHECK_OK" if mode == "check-only" else "APPROVAL_OK")
             return 0
+        phase = "SEND_UNKNOWN"
         import counts_once
         result = counts_once.execute(p, plan_id, attempts)
         print(json.dumps(result, separators=(",", ":")))
         return 0
+    except Rejected as exc:
+        phase = exc.args[0]
     except Exception:
-        print("STOP. No retry. Reserved attempts:", len(attempts))
-        return 1
+        pass
+    print("STOP", phase, "No retry. Reserved attempts:", len(attempts))
+    return 1
 
 
 if __name__ == "__main__":
