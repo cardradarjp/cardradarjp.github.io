@@ -119,7 +119,7 @@ class Ledger:
         self.db.executemany('INSERT OR IGNORE INTO withheld VALUES (?)', ((i,) for i in ids))
 
 
-def normalize(batch, response, grants, saved, state, ledger, *, receive=None):
+def normalize(batch, response, grants, saved, state, ledger, *, receive=None, measurement=False):
     """Map one simulated GET /2/tweets response. Grants are independent local evidence."""
     require(not response.get('errors') and not response.get('meta', {}).get('next_token'))
     def index(rows, key):
@@ -151,9 +151,10 @@ def normalize(batch, response, grants, saved, state, ledger, *, receive=None):
             record['fictional'] = True
         out.append(record)
         keys = p.get('attachments', {}).get('media_keys', [])
-        if not (grant.get('test_only') is True and grant.get('author_id') == u['id']
+        allowed = (grant.get('test_only') is True
                 and grant.get('origin') in ('lookup', 'shop') and grant.get('split') is True
-                and grant.get('current') is True and grant.get('display') is True
+                and grant.get('current') is True and grant.get('display') is True)
+        if not ((allowed or (measurement and receive is not None)) and grant.get('author_id') == u['id']
                 and 0 < len(keys) <= 4 and len(set(keys)) == len(keys)):
             continue
         verified = []
@@ -175,11 +176,13 @@ def normalize(batch, response, grants, saved, state, ledger, *, receive=None):
                 require(layout['size'] == [photo['width'], photo['height']])
                 verified.append((digest, raw, layout['size']))
         except (KeyError, ValueError, OSError, TypeError):
+            if measurement:
+                raise
             continue
         for digest, raw, size in verified:
             key = 'selected_' + digest
             state['images'][key] = digest
             files['assets/'+key+'.jpg'] = raw
             record['photos'].append(('/assets/'+key+'.jpg', *size))
-        record.update(text=p['text'], author=u['name'], provenance=grant['origin'])
+        record.update(text=p['text'], author=u['name'], provenance='lookup' if measurement else grant['origin'])
     return out, files
