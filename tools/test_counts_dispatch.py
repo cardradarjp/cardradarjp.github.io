@@ -60,9 +60,11 @@ class Dispatch(unittest.TestCase):
         self.response.status = 200
         self.response.getheader.return_value = "99"
         self.response.read.return_value = json.dumps(fixture()).encode()
-        self.dry = json.loads(self.run_cli(dict(t0=T), send=False))
-        self.live = dict(t0=T, mode="live", reserve="0.20", billing="checked",
-                         confirm="ONCE-ABCD-29", plan_id=self.dry["plan_id"])
+        dry = self.run_cli({}, send=False).splitlines()
+        self.dry = json.loads(dry[0])
+        self.ticket = dry[-1]
+        self.live = dict(mode="live-approve-29", billing="checked-reserve-USD-0.20",
+                         plan=self.ticket)
         self.net.assert_not_called()
 
     def run_cli(self, fields, send=True, status=0):
@@ -85,18 +87,67 @@ class Dispatch(unittest.TestCase):
         self.assertEqual(checkout["with"]["persist-credentials"], "false")
         self.assertEqual(SOURCE.count("secrets."), 1)
         self.assertEqual(send["env"], {TOKEN: "${{ secrets.CARDRADAR_X_BEARER_TOKEN }}"})
-        self.assertIn("success() && inputs.mode == 'live'", send["if"])
+        self.assertIn("success() && inputs.mode == 'live-approve-29'", send["if"])
         self.assertIn("github.run_attempt == '1'", send["if"])
         self.assertEqual(send["run"], "python3 -ISB tools/counts_dispatch.py --send")
         self.assertNotIn("env", preflight)
         fields = FLOW["on"]["workflow_dispatch"]["inputs"]
         defaults = {k: v["default"] for k, v in fields.items() if "default" in v}
         self.assertEqual(defaults["mode"], "dry-run")
-        self.run_cli(dict(defaults, t0=T), send=False)
+        self.run_cli(defaults, send=False)
         result = subprocess.run(["/bin/bash", "-c", preflight["run"]], cwd=ROOT,
                                 env=self.env, capture_output=True, text=True, check=True)
-        self.assertEqual(json.loads(result.stdout.splitlines()[-1]), self.dry)
+        self.assertEqual(json.loads(result.stdout.splitlines()[-3])["attempts"], 29)
+        self.assertRegex(result.stdout.splitlines()[-1], r"^[0-9]{12}\.[a-f0-9]{40}\.[a-f0-9]{64}$")
         self.assertNotIn(CANARY, result.stdout + result.stderr)
+
+    def test_hash_mismatch(self):
+        import hashlib
+        digest = hashlib.sha256((ROOT / "tools/counts_dispatch.py").read_bytes()).hexdigest()
+        cmd = STEPS[1]["run"].replace(digest, "0"*64)
+        result = subprocess.run(["/bin/bash", "-c", cmd], cwd=ROOT, env=self.env,
+                                capture_output=True, text=True)
+        self.assertEqual((result.returncode, result.stdout.strip()), (1, "STOP HASH"))
+
+    def test_check_only(self):
+        fields = dict(mode="check-only", plan=self.ticket)
+        self.assertEqual(self.run_cli(fields, send=False), "CHECK_OK\n")
+        self.assertIn("NO_LIVE", self.run_cli(fields, status=1))
+        self.assertIn("NO_LIVE", self.run_cli({}, status=1))
+        self.assertIn("APPROVAL_OK", self.run_cli(self.live, send=False))
+        self.net.assert_not_called()
+
+    def test_diagnostics(self):
+        minute, sha, pid = self.ticket.split(".")
+        for change, code in [
+            (dict(mode="live"), "MODE"), (dict(mode=True), "MODE_TYPE"),
+            (dict(mode=" live"), "MODE_SPACE"), (dict(billing=True), "BILLING_TYPE"),
+            (dict(billing="checked "), "BILLING_SPACE"), (dict(billing="unchecked"), "BILLING"),
+            (dict(reserve=.2), "FIELDS"), (dict(plan=12), "PLAN_TYPE"),
+            (dict(plan=""), "PLAN_EMPTY"), (dict(plan=" "+self.ticket), "PLAN_SPACE"),
+            (dict(plan=self.ticket+"\n"), "PLAN_SPACE"),
+            (dict(plan=self.ticket.replace(".", "。")), "PLAN_CHARS"),
+            (dict(plan=self.ticket.replace(".", "-")), "SEPARATOR"),
+            (dict(plan=self.ticket.replace(minute, "202613240000")), "T0"),
+            (dict(plan=self.ticket.replace(sha, "b"*40)), "PLAN_SHA"),
+            (dict(plan=self.ticket[:-1]), "ID_FORMAT"),
+            (dict(plan=self.ticket.replace(pid, "0"*64)), "PLAN_ID"),
+            (dict(plan=self.ticket.replace(minute, "202612240101")), "PLAN_ID"),
+        ]:
+            result = self.run_cli(self.live | change, send=False, status=1)
+            self.assertEqual(result.split()[1], code)
+            self.assertNotIn(pid, result)
+        for k, (_, code) in cli.CONTEXT.items():
+            with patch.dict(self.env, {k: CANARY}):
+                self.assertIn("STOP "+code+" ", self.run_cli(self.live, send=False, status=1))
+        with patch.object(cli.rc, "plan", side_effect=RuntimeError(CANARY)):
+            self.assertIn("PREFLIGHT_UNKNOWN", self.run_cli(self.live, send=False, status=1))
+        with patch.object(Path, "read_bytes", return_value=b"{}"):
+            self.assertIn("PAYLOAD", self.run_cli(self.live, send=False, status=1))
+        for dt, code in [(-1, "EARLY"), (3220, "EXPIRED"), (3240, "EXPIRED")]:
+            self.clock.return_value = rc.parse(T) + timedelta(seconds=dt)
+            self.assertIn(code, self.run_cli(self.live, send=False, status=1))
+        self.net.assert_not_called()
 
     def test_complete(self):
         self.run_cli(self.live, send=False)
