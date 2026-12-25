@@ -42,11 +42,12 @@ def directory():
     return shops
 
 
-def select(rows, blocked=()):
+def select(rows, blocked=(), *, before=None):
     shops = directory()
     seen = set(blocked)
     for file, key in [('data.json', 'status_id'), ('manual_posts.json', 'statusId')]:
-        seen.update(str(x[key]) for x in json.loads((ROOT/file).read_text()))
+        snapshot = before if key == 'statusId' and before is not None else json.loads((ROOT/file).read_text())
+        seen.update(str(x[key]) for x in snapshot)
     data = replay.parse((ROOT/'assets'/replay.posters.AREA).read_text())[1]
     seen.update(k.rsplit('_', 1)[1] for k in data['media'])
     result = {}
@@ -118,7 +119,7 @@ class Ledger:
         self.db.executemany('INSERT OR IGNORE INTO withheld VALUES (?)', ((i,) for i in ids))
 
 
-def normalize(batch, response, grants, saved, state, ledger):
+def normalize(batch, response, grants, saved, state, ledger, *, receive=None):
     """Map one simulated GET /2/tweets response. Grants are independent local evidence."""
     require(not response.get('errors') and not response.get('meta', {}).get('next_token'))
     def index(rows, key):
@@ -164,7 +165,9 @@ def normalize(batch, response, grants, saved, state, ledger):
                 require(photo['type'] == 'photo' and re.fullmatch(r'3_[0-9]+', key))
                 m = re.fullmatch(r'https://pbs\.twimg\.com/media/([A-Za-z0-9_-]+\.jpg)', photo['url'])
                 require(m and grant['media'][key]['url'] == photo['url'])
-                path = saved/m[1]
+                require(all(type(photo[k]) is int and photo[k] >= 128 for k in ('width', 'height'))
+                        and photo['width'] * photo['height'] <= 16_000_000)
+                path = receive(photo, m[1]) if receive else saved/m[1]
                 require(not path.is_symlink() and path.stat().st_size <= LIMIT)
                 digest, layout = replay.posters.analyse(path, state['cache'])
                 raw = path.read_bytes()
