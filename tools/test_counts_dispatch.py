@@ -1,7 +1,11 @@
 """Run directly. Fake event and HTTP, isolated environment, no sockets."""
 from contextlib import redirect_stdout, redirect_stderr
 from datetime import timedelta
-from io import StringIO
+from io import StringIO, BytesIO
+from http.client import HTTPSConnection
+import socket
+import ssl
+from unittest.mock import MagicMock
 import json
 from pathlib import Path
 import subprocess
@@ -58,6 +62,7 @@ class Dispatch(unittest.TestCase):
         self.conn = self.net.return_value
         self.response = self.conn.getresponse.return_value
         self.response.status = 200
+        self.response.length = None
         self.response.getheader.return_value = "99"
         self.response.read.return_value = json.dumps(fixture()).encode()
         dry = self.run_cli({}, send=False).splitlines()
@@ -219,6 +224,127 @@ class Dispatch(unittest.TestCase):
                 self.response.read.return_value = json.dumps(data).encode()
                 self.run_cli(self.live, status=1)
                 self.assertEqual(self.net.call_count, 1)
+
+    def stopped(self, code, started=1, received=1):
+        self.env[TOKEN] = CANARY
+        with tempfile.TemporaryDirectory() as tmp:
+            self.env["RUNNER_TEMP"] = tmp
+            self.net.reset_mock()
+            output = self.run_cli(self.live, status=1)
+            self.assertEqual(output.strip(),
+                             f"STOP {code} No retry. Reserved attempts: 1 "
+                             f"Request starts: {started} Responses: {received}")
+            self.assertEqual(self.net.call_count, 1)
+            self.assertIn("ALREADY_STARTED", self.run_cli(self.live, status=1))
+            self.assertEqual(self.net.call_count, 1)
+
+    def test_transport(self):
+        for method, exc, code, started, received in [
+                (self.conn.connect, socket.gaierror, "DNS", 0, 0),
+                (self.conn.connect, ssl.SSLCertVerificationError, "TLS_CERT", 0, 0),
+                (self.conn.connect, ssl.SSLError, "TLS", 0, 0),
+                (self.conn.connect, ConnectionRefusedError, "CONNECT_ERROR", 0, 0),
+                (self.conn.connect, TimeoutError, "CONNECT_TIMEOUT", 0, 0),
+                (self.conn.request, BrokenPipeError, "WRITE_ERROR", 1, 0),
+                (self.conn.request, TimeoutError, "WRITE_TIMEOUT", 1, 0),
+                (self.conn.getresponse, OSError, "RESPONSE_ERROR", 1, 0),
+                (self.conn.getresponse, TimeoutError, "RESPONSE_TIMEOUT", 1, 0),
+                (self.response.read, OSError, "READ_ERROR", 1, 1),
+                (self.response.read, TimeoutError, "READ_TIMEOUT", 1, 1),
+                (self.response.read, RuntimeError, "SEND_UNKNOWN", 1, 1),
+                (self.response.read, rc.Stop, "SEND_UNKNOWN", 1, 1)]:
+            with self.subTest(code=code):
+                method.side_effect = exc(CANARY)
+                self.stopped(code, started, received)
+                method.side_effect = None
+
+    def test_status_and_rate(self):
+        for status in (301, 400, 401, 402, 403, 404, 414, 429, 431, 500, 503):
+            self.response.status = status
+            self.stopped(f"HTTP_{status}")
+            self.response.read.assert_not_called()
+        self.response.status = 200
+        for header, code in [(CANARY, "RATE_HEADER"), ("27", "RATE_LOW")]:
+            self.response.getheader.return_value = header
+            self.stopped(code)
+
+    def test_truncated(self):
+        self.response.length = len(self.response.read.return_value) + 1
+        self.stopped("READ_TRUNCATED")
+
+    def test_schema(self):
+        for body, code in [(b"x"*65537, "BODY_SIZE"), (b"{", "JSON_INVALID"),
+                           (b'{"data":1,"data":2}', "JSON_DUPLICATE")]:
+            self.response.read.return_value = body
+            self.stopped(code)
+        for payload, code in [
+                ([], "SCHEMA_ROOT"), ({"errors": [CANARY]}, "API_ERRORS"),
+                ({"meta": {"next_token": CANARY}}, "PAGING"),
+                ({}, "SCHEMA_META"), ({"meta": {}}, "SCHEMA_COUNT"),
+                (dict(fixture(), data=None), "SCHEMA_DATA"),
+                (dict(fixture(), data=[]), "DAY_COUNT"),
+                (dict(fixture(), data=[None]*8), "SCHEMA_ROW"),
+                (dict(fixture(), data=fixture()["data"][:-1]), "DAY_COVERAGE"),
+                (dict(fixture(), meta={"total_tweet_count": True}), "COUNT_TYPE"),
+                (dict(fixture(), meta={"total_post_count": 0}), "DAY_SUM"),
+                (dict(fixture(), meta={"total_post_count": 8, "total_tweet_count": 9}),
+                 "COUNT_CONFLICT")]:
+            self.response.read.return_value = json.dumps(payload).encode()
+            self.stopped(code)
+        for change, code in [({"start": CANARY}, "DAY_TIME"),
+                             ({"end": "2026-12-17T02:00:00Z"}, "DAY_BOUNDARY"),
+                             ({"start": "2026-12-17T02:01:00Z"}, "DAY_GAP"),
+                             ({"tweet_count": -1}, "COUNT_TYPE"),
+                             ({"post_count": 2}, "COUNT_CONFLICT")]:
+            x = fixture()
+            x["data"][0].update(change)
+            self.response.read.return_value = json.dumps(x).encode()
+            self.stopped(code)
+
+    def test_wire(self):
+        # Keep the stdlib HTTP writer/parser. Replace only the connected socket.
+        self.env[TOKEN] = CANARY
+        queries = []
+        for family in ("tweet", "post"):
+            data = fixture()
+            for row in data["data"]:
+                row[family + "_count"] = row.pop("tweet_count")
+                for key in ("start", "end"):
+                    row[key] = row[key].replace("Z", ".000Z")
+            data["meta"] = {"total_" + family + "_count": len(data["data"])}
+            data["data"].reverse()
+            body = json.dumps(data).encode()
+            response = (b"HTTP/1.1 200 OK\r\nContent-Length: %d\r\n"
+                        b"x-rate-limit-remaining: 100\r\n\r\n" % len(body)) + body
+
+            def connect(conn):
+                sock = MagicMock()
+                sock.makefile.return_value = BytesIO(response)
+                sock.sendall.side_effect = queries.append
+                conn.sock = sock
+
+            with tempfile.TemporaryDirectory() as tmp, patch.object(
+                    once.http.client, "HTTPSConnection", HTTPSConnection), patch.object(
+                        HTTPSConnection, "connect", connect):
+                self.env["RUNNER_TEMP"] = tmp
+                self.assertIn("Stage D validated", self.run_cli(self.live))
+        self.assertEqual(len(queries), 58)
+        self.assertEqual(len(set(queries)), 29)
+        expected = [q["query"] for s in rc.plan(rc.parse(T))["stages"].values()
+                    for q in s["queries"].values()]
+        for raw, query in zip(queries, expected*2):
+            self.assertIn(b"Host: api.x.com\r\n", raw)
+            self.assertIn(b"Authorization: Bearer " + CANARY.encode() + b"\r\n", raw)
+            path = raw.split(b" ")[1].decode()
+            self.assertNotIn("+", path)
+            self.assertIn("%20", path)
+            self.assertEqual(parse_qs(urlsplit(path).query)["query"], [query])
+
+    def test_send_budget(self):
+        self.env[TOKEN] = CANARY
+        with patch.object(once, "LIMITS", (("A", 8, 35),)):
+            self.assertIn("STAGE_BUDGET", self.run_cli(self.live, status=1))
+        self.net.assert_not_called()
 
     def test_late(self):
         self.env[TOKEN] = CANARY

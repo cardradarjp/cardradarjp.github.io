@@ -42,3 +42,32 @@ Python 3.11以上、テストのみPyYAML。リポジトリ直下で `env -i PAT
 ## 再送禁止
 
 初回run_attempt、固定concurrency、単一ジョブ、専用ディレクトリ排他作成、式の重複検査、送信前の試行番号・群記録とfsyncを併用。中断・失敗・タイムアウト時も再試行、再開、Re-run、別dispatchは禁止。予約記録はランナー限り。**別runは待機してから実行できるため、再dispatchを技術的に完全には防げない。** 外部DBは使わない。本人が一度だけ操作し、実行履歴を確認する。終了後のworkflow無効化・撤去も必要なら別承認。
+
+## #163 送信診断と次回の前提
+
+**次の実測前に、本人が #9 の実費をDeveloper Consoleで照合する。** 引落有無を特定できない場合も停止する。旧runの再送禁止。前回照合と直前の課金条件確認を済ませて初めて billing の確認済みを選択できる。表示は本人の申告であり、Consoleへの自動照会はしない。登録と新計画、実測は各別承認。
+
+#9 は承認済みで予約1。旧コードはトークンの文字種と初期予算を検査してから、記録の書込みより前に予約数を増やす。したがってDNS以降に到達したか、認証が有効か、課金されたかは不明。旧版の応答検査には公式2形式のどちらでも停止する問題があったが、#9の直接原因は確定できない。
+
+失敗時の数値は累計。Reserved attempts は送信前に消費した枠、Request starts は接続後にHTTP要求処理を呼ぶ直前、Responses はHTTPステータスとヘッダーを受け取った回数。送信開始はサーバー到達を、応答受領は本文の読取り成功や請求を保証しない。ジョブの強制終了時は最終ログが残らない場合がある。
+
+|固定コード|意味|
+|---|---|
+|TOKEN_FORMAT / LOCAL_IO / ALREADY_STARTED|認証文字列の形式、ローカル記録等の入出力、既存の予約ディレクトリ|
+|BUDGET / STAGE_BUDGET / DUPLICATE_OR_LIMIT / STAGE_TOTAL / DEADLINE|全体・段階の予算、式の重複または上限、累計不整合、時限|
+|QUERY_LENGTH / URL_LENGTH|検索式またはエンコード後のURL上限|
+|DNS / TLS_CERT / TLS|名前解決、証明書、その他TLS障害|
+|CONNECT・WRITE・RESPONSE・READ に続く _ERROR または _TIMEOUT|接続、要求書込み、応答ヘッダー、本文読取りの障害・時間切れ。TIMEOUT はその他の時間切れ|
+|HTTP_数字3桁 / HTTP_INVALID|200以外の実ステータスまたは不正な状態。400は要求、401は認証、402はクレジット、403は権限、429は制限をまず確認。自動再試行しない|
+|RATE_HEADER / RATE_LOW / BODY_SIZE / READ_TRUNCATED|残数形式、残数不足、容量超過、受信不足|
+|JSON_INVALID / JSON_DUPLICATE / API_ERRORS / PAGING|UTF-8・JSON不正、キー重複、部分エラー、追加ページ|
+|SCHEMA_ROOT / SCHEMA_META / SCHEMA_DATA / SCHEMA_ROW / SCHEMA_COUNT|外形、メタ、一覧、日次行、件数項目|
+|COUNT_TYPE / COUNT_CONFLICT|非負整数以外・範囲外、別名の件数が不一致|
+|DAY_COUNT / DAY_TIME / DAY_GAP / DAY_BOUNDARY / DAY_COVERAGE / DAY_SUM|区間数、日時、欠落・重複、境界、末尾欠落、合計不一致|
+|SEND_UNKNOWN|上記以外。例外本文・入力・認証・クエリ・ヘッダー値・生応答は表示しない|
+
+### 公式仕様と実装判断
+
+- [Recent Counts](https://docs.x.com/x-api/posts/get-count-of-recent-posts) の post_count / total_post_count と [Quickstart](https://docs.x.com/x-api/posts/counts/quickstart/recent-tweet-counts) の tweet_count / total_tweet_count を同義として扱い、両方あれば一致必須。[概要](https://docs.x.com/x-api/posts/counts/introduction) の直近7日内、day、UTCの例に合わせ、時刻順に並べて同一窓の全区間を照合。端数日の厳密な返却形式は未確定。UTC午前0時で区切り、両端は窓までとする。区間省略や異なる丸めを推定補完しない。
+- [検索式](https://docs.x.com/x-api/posts/search/integrate/build-a-query) は from 群と OR 群を括弧で分け、has:images と -is:retweet を付加。固定29式は最大454文字・500 UTF-8バイト。個別仕様の4096より保守的な [制限表](https://docs.x.com/x-api/fundamentals/rate-limits) の512文字・300回/15分を参照。GETの4パラメータをUTF-8で一度だけ符号化し、空白は%20。URL最大925バイト。残数が提供された場合のみ残り全試行と比較する。
+- [Bearer](https://docs.x.com/fundamentals/authentication/oauth-2-0/application-only) は既存の値を加工せず認証ヘッダーだけに設定。HTTPSの証明書検査を維持。[エラー](https://docs.x.com/x-api/fundamentals/response-codes-and-errors) はHTTP 200の部分失敗も停止。[単価](https://docs.x.com/x-api/getting-started/pricing) は契約・実費を保証しない。

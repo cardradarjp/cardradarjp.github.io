@@ -102,25 +102,41 @@ def plan(t):
                 reserve_usd=0.20, reserve_yen=36, approved_yen=0, warning=WARNING)
 
 
-def count(x):
-    check(type(x) is int and 0 <= x <= 2**63 - 1, "invalid count")
-    return x
+def count_field(obj, prefix):
+    names = (prefix + "post_count", prefix + "tweet_count")
+    values = [obj[k] for k in names if k in obj]
+    check(values, "SCHEMA_COUNT")
+    check(all(type(x) is int and 0 <= x <= 2**63 - 1 for x in values), "COUNT_TYPE")
+    check(len(set(values)) == 1, "COUNT_CONFLICT")
+    return values[0]
 
 
 def validate(payload, window):
-    meta = payload["meta"]
-    check(type(meta) is dict and all(key not in part for part in (payload, meta)
-                                    for key in ("errors", "next_token")), "errors or paging")
-    total = count(meta["total_post_count"])
-    rows = payload["data"]
-    check(type(rows) is list and len(rows) in (7, 8), "missing buckets")
+    check(type(payload) is dict, "SCHEMA_ROOT")
+    for obj in (payload, payload.get("meta")):
+        check(type(obj) is dict, "SCHEMA_META")
+        check("errors" not in obj and "error" not in obj, "API_ERRORS")
+        check("next_token" not in obj and "pagination_token" not in obj, "PAGING")
+    total = count_field(payload["meta"], "total_")
+    rows = payload.get("data")
+    check(type(rows) is list, "SCHEMA_DATA")
+    check(len(rows) in (7, 8), "DAY_COUNT")
     cursor, end = parse(window["start"]), parse(window["end"])
-    daily = {}
+    intervals = []
     for row in rows:
-        a, b = parse(row["start"]), parse(row["end"])
+        check(type(row) is dict, "SCHEMA_ROW")
+        try:
+            a, b = parse(row.get("start")), parse(row.get("end"))
+        except (Stop, ValueError, OverflowError):
+            raise Stop("DAY_TIME") from None
+        intervals.append((a, b, count_field(row, "")))
+    daily = {}
+    for a, b, value in sorted(intervals):
+        check(a == cursor and a < b <= end, "DAY_GAP")
         midnight = a.replace(hour=0, minute=0, second=0) + 24 * HOUR
-        check(a == cursor and b == min(midnight, end) and a < b, "bucket gap or overlap")
-        daily[stamp(a)] = count(row["tweet_count"])
+        check(b == min(midnight, end), "DAY_BOUNDARY")
+        daily[stamp(a)] = value
         cursor = b
-    check(cursor == end and sum(daily.values()) == total, "incomplete or inconsistent total")
+    check(cursor == end, "DAY_COVERAGE")
+    check(sum(daily.values()) == total, "DAY_SUM")
     return daily

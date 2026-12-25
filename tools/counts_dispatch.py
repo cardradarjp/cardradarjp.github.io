@@ -88,8 +88,19 @@ def gate(env, sending):
     return mode, p, plan_id
 
 
+SEND_CODES = frozenset("""
+TOKEN_FORMAT DEADLINE BUDGET STAGE_BUDGET DUPLICATE_OR_LIMIT STAGE_TOTAL ALREADY_STARTED
+QUERY_LENGTH URL_LENGTH DNS TLS_CERT TLS HTTP_INVALID RATE_HEADER RATE_LOW BODY_SIZE READ_TRUNCATED
+CONNECT_ERROR WRITE_ERROR RESPONSE_ERROR READ_ERROR
+CONNECT_TIMEOUT WRITE_TIMEOUT RESPONSE_TIMEOUT READ_TIMEOUT
+JSON_DUPLICATE JSON_INVALID SCHEMA_ROOT SCHEMA_META SCHEMA_DATA SCHEMA_ROW SCHEMA_COUNT
+COUNT_TYPE COUNT_CONFLICT API_ERRORS PAGING DAY_COUNT DAY_TIME DAY_GAP DAY_BOUNDARY DAY_COVERAGE DAY_SUM
+""".split())
+
+
 def main():
     attempts = []
+    progress = dict(started=0, received=0)
     phase = "PREFLIGHT_UNKNOWN"
     try:
         require(sys.argv[1:] in ([], ["--send"]), "ARGS")
@@ -107,14 +118,25 @@ def main():
             return 0
         phase = "SEND_UNKNOWN"
         import counts_once
-        result = counts_once.execute(p, plan_id, attempts)
+        try:
+            result = counts_once.execute(p, plan_id, attempts, progress)
+        except rc.Stop as exc:
+            code = exc.args[0] if exc.args else None
+            if type(code) is str and (code in SEND_CODES or re.fullmatch(r"HTTP_[1-5][0-9]{2}", code)):
+                raise Rejected(code) from None
+            raise
+        except TimeoutError:
+            raise Rejected("TIMEOUT") from None
+        except OSError:
+            raise Rejected("LOCAL_IO") from None
         print(json.dumps(result, separators=(",", ":")))
         return 0
     except Rejected as exc:
         phase = exc.args[0]
     except Exception:
         pass
-    print("STOP", phase, "No retry. Reserved attempts:", len(attempts))
+    print("STOP", phase, "No retry. Reserved attempts:", len(attempts),
+          "Request starts:", progress["started"], "Responses:", progress["received"])
     return 1
 
 
