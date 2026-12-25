@@ -6,7 +6,9 @@ import os
 from pathlib import Path
 import re
 import signal
-from urllib.parse import urlencode
+import socket
+import ssl
+from urllib.parse import quote, urlencode
 
 import recent_counts as rc
 from recent_counts import GROUPS, MAIN, EXTRA, STAGES, TIMEOUT, check
@@ -18,20 +20,23 @@ def timeout(*_):
     raise TimeoutError
 
 
-def execute(p, plan_id, attempts):
-    token = os.environ["CARDRADAR_X_BEARER_TOKEN"]
-    check(token and token.isascii() and token.isprintable() and " " not in token, "credential")
+def execute(p, plan_id, attempts, progress):
+    token = os.environ.get("CARDRADAR_X_BEARER_TOKEN", "")
+    check(token and token.isascii() and token.isprintable() and " " not in token, "TOKEN_FORMAT")
     w = p["utc"]
     start, deadline = rc.parse(w["t0"]), rc.parse(w["deadline"])
 
     def ready():
-        check(start <= rc.now() < deadline - timedelta(seconds=TIMEOUT), "time")
+        check(start <= rc.now() < deadline - timedelta(seconds=TIMEOUT), "DEADLINE")
 
     check(not attempts and p["attempts"] == 29 and p["reserve_usd"] == 0.20
-          and p["usd"] == 0.145 and tuple(p["stages"]) == tuple("ABCD"), "budget")
+          and p["usd"] == 0.145 and tuple(p["stages"]) == tuple("ABCD"), "BUDGET")
     ready()
     directory = Path(os.environ["RUNNER_TEMP"]) / "cardradar-158-once"
-    directory.mkdir(mode=0o700)
+    try:
+        directory.mkdir(mode=0o700)
+    except FileExistsError:
+        raise rc.Stop("ALREADY_STARTED") from None
     results = {}
     seen = set()
     with (directory / "attempts.jsonl").open("x") as log:
@@ -39,54 +44,90 @@ def execute(p, plan_id, attempts):
             item = p["stages"][stage]
             check(item["attempts_max"] == maximum <= 8 and item["usd"] == maximum * 5 / 1000
                   and item["reserve_usd"] == .05 and len(item["queries"]) == maximum,
-                  "stage budget")
+                  "STAGE_BUDGET")
             groups = {}
             for key, spec in item["queries"].items():
                 ready()
                 query = spec["query"]
                 n = len(attempts) + 1
                 check(query not in seen and len(groups) < maximum and n <= 29
-                      and n * 5 <= mills <= 145, "duplicate or budget")
+                      and n * 5 <= mills <= 145, "DUPLICATE_OR_LIMIT")
+                path = target(dict(query=query, start_time=w["start"], end_time=w["end"],
+                                   granularity="day"))
                 seen.add(query)
                 attempts.append((stage, key))
                 log.write(json.dumps([plan_id, n, stage, key, rc.stamp(rc.now())]) + "\n")
                 log.flush()
                 os.fsync(log.fileno())
                 ready()
-                record = {}
                 previous = signal.signal(signal.SIGALRM, timeout)
                 try:
                     signal.alarm(TIMEOUT)
-                    payload = request(dict(query=query, start_time=w["start"], end_time=w["end"],
-                                           granularity="day"), token, record)
+                    payload = request(path, token, progress)
                 finally:
                     signal.alarm(0)
                     signal.signal(signal.SIGALRM, previous)
-                check(record.get("remaining", 29) >= 29 - n, "rate limit")
                 groups[key] = rc.validate(payload, w)
-                check(start <= rc.now() < deadline, "late")
-            check(len(groups) == maximum and len(attempts) * 5 == mills, "stage total")
+                check(start <= rc.now() < deadline, "DEADLINE")
+            check(len(groups) == maximum and len(attempts) * 5 == mills, "STAGE_TOTAL")
             results[stage] = groups
             print(f"Stage {stage} validated. Attempts {len(attempts)}. Estimate USD {mills/1000:.3f}",
                   flush=True)
     return report(p, results)
 
 
-def request(params, token, record):
+def target(params):
+    query = params["query"]
+    check(0 < len(query) <= 512 and len(query.encode()) <= 500, "QUERY_LENGTH")
+    path = "/2/tweets/counts/recent?" + urlencode(params, quote_via=quote)
+    check(len("https://api.x.com" + path) < 16000, "URL_LENGTH")
+    return path
+
+
+def unique_fields(pairs):
+    obj = dict(pairs)
+    check(len(obj) == len(pairs), "JSON_DUPLICATE")
+    return obj
+
+
+def request(path, token, progress):
     conn = http.client.HTTPSConnection("api.x.com", timeout=TIMEOUT)
+    phase = "CONNECT"
     try:
-        conn.request("GET", "/2/tweets/counts/recent?" + urlencode(params),
-                     headers={"Authorization": "Bearer " + token})
+        conn.connect()
+        phase = "WRITE"
+        progress["started"] += 1
+        conn.request("GET", path, headers={"Authorization": "Bearer " + token})
+        phase = "RESPONSE"
         response = conn.getresponse()
-        record["http"] = response.status
-        check(response.status == 200, "HTTP stop")
+        progress["received"] += 1
+        status = response.status
+        check(type(status) is int and 100 <= status <= 599, "HTTP_INVALID")
+        if status != 200:
+            raise rc.Stop(f"HTTP_{status}")
+        phase = "READ"
         left = response.getheader("x-rate-limit-remaining")
         if left is not None:
-            check(re.fullmatch("[0-9]{1,10}", left), "rate header")
-            record["remaining"] = int(left)
+            check(isinstance(left, str) and re.fullmatch("[0-9]{1,10}", left), "RATE_HEADER")
+            check(int(left) >= 29 - progress["started"], "RATE_LOW")
+        expected = response.length
         body = response.read(65537)
-        check(len(body) <= 65536, "oversized response")
-        return json.loads(body)
+        check(len(body) <= 65536, "BODY_SIZE")
+        check(expected is None or len(body) == expected, "READ_TRUNCATED")
+        try:
+            return json.loads(body.decode("utf-8"), object_pairs_hook=unique_fields)
+        except (ValueError, RecursionError):
+            raise rc.Stop("JSON_INVALID") from None
+    except socket.gaierror:
+        raise rc.Stop("DNS") from None
+    except ssl.SSLCertVerificationError:
+        raise rc.Stop("TLS_CERT") from None
+    except ssl.SSLError:
+        raise rc.Stop("TLS") from None
+    except TimeoutError:
+        raise rc.Stop(phase + "_TIMEOUT") from None
+    except (OSError, http.client.HTTPException):
+        raise rc.Stop(phase + "_ERROR") from None
     finally:
         conn.close()
 

@@ -12,7 +12,7 @@ on:
         type: string
         default: ""
       billing:
-        description: "実測直前に単価・残高・認証・自動チャージなし・並行消費なしを確認し USD 0.20 予約"
+        description: "前回実費照合済み、実測直前に単価・残高・認証・自動チャージなし・並行消費なしを確認し USD 0.20 予約"
         type: choice
         options: [unchecked, checked-reserve-USD-0.20]
         default: unchecked
@@ -42,9 +42,9 @@ jobs:
         run: |
           set -eu
           sha256sum --check --strict --status <<'HASHES' || { echo 'STOP HASH'; exit 1; }
-          3048bd0aa8e3888f089b75adf857fb82b2d7b405c69519765c1344a57c903fcf  tools/recent_counts.py
-          f1834862c05f5705831fda94ead5cb3106a936a1741bd64c66ea4c833a4b4066  tools/counts_dispatch.py
-          5e9bf1d4840e842321efa6b66a98620894167381288e9c6933b538a452bbae3a  tools/counts_once.py
+          13897ff6cdc3aa69a9810836226b5f0703d005b17dc6fa91533050d18fe48a2d  tools/recent_counts.py
+          43ab6d6fb23067848a33a5bec6497e06dcdec0e961020dc9151205063f7e21b7  tools/counts_dispatch.py
+          f8bc083910096a7fe6a049244ef59346138fc53f1e73c7245dbe8f84ca217cb2  tools/counts_once.py
           HASHES
           python3 -ISB tools/counts_dispatch.py
       - name: Send approved plan once
