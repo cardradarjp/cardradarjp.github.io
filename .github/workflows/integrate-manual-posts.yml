@@ -23,6 +23,7 @@ jobs:
         run: |
           python - <<'PY'
           from pathlib import Path
+          import re
 
           path = Path('osaka-nihonbashi.html')
           html = path.read_text(encoding='utf-8')
@@ -34,7 +35,16 @@ jobs:
                   raise SystemExit('osaka-nihonbashi.html has no closing head tag')
               html = html.replace('</head>', f'{style_marker}\n</head>', 1)
 
-          if script_marker not in html:
+          # Prefer the page's own cache version over the legacy fallback.
+          tags = list(re.finditer(
+              r"""<script\b[^>]*?\ssrc\s*=\s*["'](?:\./|/)?assets/manual-posts-integration\.js(?:[?#][^"']*)?["'][^>]*>\s*</script\s*>""",
+              html, re.I))
+          if tags:
+              keep = next((m for m in tags if m.group() != script_marker), tags[0])
+              for tag in reversed(tags):
+                  if tag is not keep:
+                      html = html[:tag.start()] + html[tag.end():]
+          else:
               if '</body>' not in html:
                   raise SystemExit('osaka-nihonbashi.html has no closing body tag')
               html = html.replace('</body>', f'{script_marker}\n</body>', 1)

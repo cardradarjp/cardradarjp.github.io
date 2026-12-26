@@ -138,3 +138,129 @@
 .cr-pilot-attribution>a:first-child{display:flex;align-items:center;gap:5px;min-width:0;color:inherit}
 .cr-pilot-attribution span{overflow-wrap:anywhere}.cr-pilot-attribution img{display:block;width:19px;height:19px;object-fit:contain}
 .cr-pilot-attribution>a:first-child img{border-radius:50%}.cr-pilot-attribution>a:last-child{margin-left:auto;flex:none}
+
+/* Osaka feed panels share the outer photo rail and its native snap points. */
+#timelineView #timelineList [data-cardradar-pilot] .timeline-images.post-photo-rail{margin-top:1px;padding-bottom:9px}
+@media(max-width:600px){
+  #timelineView #timelineList [data-cardradar-pilot] .post-photo-rail>.timeline-image{
+    flex-basis:min(86vw,430px,calc(100% - 12px));
+  }
+}
+#timelineView [data-cardradar-pilot] .post-photo-rail>.timeline-image.landscape-mode-table{
+  overflow:clip;max-height:none;overscroll-behavior-y:auto;
+}
+#timelineView [data-cardradar-pilot] .landscape-mode-table>img,
+#timelineView [data-cardradar-pilot] :is(.landscape-hint,.scroll-progress){display:none}
+#timelineView [data-cardradar-pilot] .landscape-mode-table>.landscape-split{
+  display:block;width:100%;overflow:clip;pointer-events:none;
+}
+#timelineView [data-cardradar-pilot] .table-split-frame{
+  aspect-ratio:var(--table-slice-ratio);margin:auto;
+  width:100%;
+}
+#timelineView [data-cardradar-pilot] .table-split-slice{
+  display:block;width:100%;height:100%;
+  background:var(--table-image) var(--table-bg-x) var(--table-bg-y) /
+    calc(var(--table-cols)*100%) calc(var(--table-rows)*100%) no-repeat;
+}
+#timelineView [data-cardradar-pilot] .store-split-picker,
+:is(#timelineView,#storeView) .landscape-mode-switch:has(select){
+  display:grid;grid-template-columns:auto minmax(0,1fr);align-items:center;
+  gap:10px;margin:6px;flex:1 0 calc(100% - 12px);font-size:.875rem;color:#d8d6cb;
+}
+#timelineView [data-cardradar-pilot] .store-split-picker select,
+:is(#timelineView,#storeView) .landscape-mode-switch select{
+  width:100%;min-width:0;min-height:38px;padding:.35rem .7rem;border-radius:8px;
+  border:1px solid rgba(232,228,210,.36);background:#111212;color:#f3f1e8;font-size:1rem;color-scheme:dark;
+}
+
+/* Keep source rows aligned when an account name wraps. */
+:is(#storeView,#timelineView) .cr-compact-head>.cr-pilot-attribution{
+  display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:start;gap:1px 8px;
+}
+:is(#storeView,#timelineView) .cr-pilot-attribution>.cr-pilot-profile{
+  grid-row:1/3;display:flex;align-items:flex-start;min-width:0;
+}
+.cr-pilot-name strong,.cr-pilot-name small{overflow-wrap:anywhere}
+.cr-pilot-attribution time,.cr-pilot-attribution .cr-pilot-time{
+  grid-column:2;justify-self:end;white-space:nowrap;font-size:12px;line-height:1.35;
+}
+:is(#storeView,#timelineView) .cr-pilot-attribution .cr-pilot-time{padding:0;color:#b5d3e5}
+:is(#storeView,#timelineView) .cr-post-info{margin:1px 7px 0;padding:0;font-size:14px}
+:is(#storeView,#timelineView) .cr-source-more{padding:2px 0;min-height:29px;margin:0;color:#b5d3e5}
+/* Retain the rail and image box sizes while removing nested outlines. */
+#storeView .cr-has-author,
+#timelineView .timeline-post[data-cardradar-pilot]{
+  padding-top:8px;border-color:rgba(228,224,206,.2);box-shadow:none;
+}
+#storeView .cr-has-author .cr-store-source-head{margin-bottom:1px}
+#storeView .cr-has-author .store-post-card{padding-top:0}
+#storeView .cr-has-author .store-post-image{border-color:transparent;box-shadow:none}
+:is(#storeView,#timelineView) .cr-post-info .local-text{line-height:1.35}
+#storeView .store-group-title{flex-wrap:nowrap}
+#storeView .store-group-name{min-width:0;overflow-wrap:anywhere}
+#storeView .cr-post-counter{margin-left:auto;flex:none;font-size:12px;color:#ddd6bc;font-variant-numeric:tabular-nums}
+#storeView .store-group-actions:empty,
+#storeView .store-group[data-brand=dragonstar] :is(.store-group-meta,.store-status-badge,.store-post-meta,.landscape-slice-label),
+#timelineView [data-cardradar-pilot] :is(.image-count,.landscape-slice-label),
+#storeView .store-post-carousel>.store-expand-button[hidden]{display:none!important}
+#storeView .store-post-carousel>.store-expand-button{
+  flex:0 0 130px;align-self:center;height:48px;scroll-snap-align:end;scroll-snap-stop:always;
+}
+#storeView .store-group[data-brand=dragonstar] .store-post-card,
+#timelineView [data-cardradar-pilot] .timeline-image{
+  border-color:transparent;box-shadow:none;
+}
+#storeView .store-group[data-brand=dragonstar] .store-image-item>.store-split-picker.cr-tools,
+#timelineView [data-cardradar-pilot] .timeline-image>.cr-tools{
+  order:-1;display:flex;align-items:center;flex:0 0 100%;width:100%;min-width:0;
+  box-sizing:border-box;gap:6px;margin:0;padding:0 2px 2px;font-size:11px;
+  font-variant-numeric:tabular-nums;color:#dadbdc;white-space:nowrap;
+}
+.cr-category{padding:3px 4px;color:#c7dfd4;background:#23332d;border-radius:4px}
+.cr-category[data-type=x_post_fixed]{color:#e5d3af;background:#372e20}
+.cr-category[data-type=x_post_box]{color:#bedbf2;background:#213443}
+.cr-category[data-type=x_post_psa]{color:#e4c9ed;background:#36263c}
+.cr-piece:empty{display:none}
+/* The transparent system select remains the only interactive control. */
+.cr-tools .cr-mode{
+  position:relative;display:flex;align-items:center;justify-content:center;
+  margin-left:auto;flex:none;width:94px;height:34px;border-radius:6px;
+  background:#1b1d1d;color:#eeeee9;font:400 13px/1.2 system-ui,sans-serif;
+}
+.cr-mode-label{display:flex;align-items:center;gap:8px;transform:translateX(2px);pointer-events:none}
+.cr-mode-label::after{
+  content:"";width:9px;height:6px;
+  background:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 10 6'%3E%3Cpath d='M1 1l4 4 4-4' fill='none' stroke='%23ddd' stroke-width='1.4'/%3E%3C/svg%3E") center/contain no-repeat;
+}
+#storeView .store-group[data-brand=dragonstar] .cr-tools select,
+#timelineView [data-cardradar-pilot] .cr-tools select{
+  position:absolute;inset:0;margin:0;padding:0;border:0;
+  width:100%;height:100%;min-height:0;opacity:0;cursor:pointer;
+  font-size:16px;color-scheme:dark;
+}
+.cr-mode:focus-within{outline:2px solid #c2e7fd;outline-offset:1px}
+#timelineView [data-cardradar-pilot] .post-photo-rail>.timeline-image,
+#storeView .cr-has-author .store-post-card{background:transparent}
+#storeView .cr-has-author .store-post-image.is-landscape.landscape-mode-table,
+#storeView .cr-has-author .store-post-image.is-landscape.landscape-mode-table .landscape-split,
+#storeView .cr-has-author .store-post-image.is-landscape.landscape-mode-table .table-split-frame{
+  height:auto;min-height:0;max-height:none;
+}
+#storeView .cr-has-author .store-post-image.is-landscape.landscape-mode-table .table-split-frame{
+  flex:none;width:100%;
+}
+
+/* Only replace a shop heading when a saved author identifies the branch. */
+#storeView .cr-has-author .store-group-header{display:none}
+:is(#storeView,#timelineView) .cr-compact-head .cr-pilot-attribution>.cr-pilot-profile{
+  grid-row:1;justify-self:start;max-width:100%;align-items:center;
+}
+:is(#storeView,#timelineView) .cr-pilot-attribution>.cr-x-logo{
+  width:22px;height:22px;align-self:start;object-fit:contain;
+}
+.cr-post-links{
+  grid-column:1/-1;display:flex;align-items:center;flex-wrap:wrap;gap:2px 8px;min-height:21px;
+}
+.cr-post-links .cr-stamp{color:inherit;text-decoration:none}
+:is(#storeView,#timelineView) .cr-post-links .cr-pilot-time{margin:0}
