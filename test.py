@@ -7,7 +7,7 @@ import os
 import html as html_lib
 from datetime import datetime, timezone, timedelta
 from pathlib import Path
-from urllib.parse import quote
+from urllib.parse import quote, unquote
 
 
 # =========================
@@ -2431,11 +2431,13 @@ def build_area_page(posts_by_source, updated_at):
         store_panel_waiting_class = " is-waiting" if not shop_posts else ""
         store_panel_latest = f"最新日：{h(latest_date_label)}" if shop_posts else "最新日：未取得"
         store_panel_count = f"過去投稿：{expanded_post_count}件" if shop_posts else "投稿なし / 取得待ち"
+        panel_account = shop.get("account") or re.search(r"from:([A-Za-z0-9_]+)", unquote(shop["sources"][0]["url"]))[1]
         store_panel_records.append((
             (1 if not shop_posts else 0, shop_index),
             f"""
 <a class="store-panel-card{store_panel_waiting_class}"
    href="stores/{h(shop["shop_slug"])}.html"
+   data-handle="{h(panel_account)}" data-chain="{h(shop["brand"])}"
    data-types="{h(' '.join(display_types))}"
    data-brand="{h(shop["brand_id"])}"
    data-search="{h(search_name + ' ' + type_text)}">
@@ -3507,9 +3509,10 @@ function getVisibleStoreGroups() {{
 function getVisibleStoreListCards() {{
   const list = document.getElementById("storePanel");
   if (!list) return [];
-  return Array.from(list.querySelectorAll(":scope > .store-panel-card")).filter(card => {{
+  return Array.from(list.querySelectorAll(".store-panel-card")).filter(card => {{
     if (card.classList.contains("hidden")) return false;
     if (card.closest(".view-panel.hidden")) return false;
+    if (window.crStoreFilter) return true;
     return !!(card.offsetWidth || card.offsetHeight || card.getClientRects().length);
   }});
 }}
@@ -3649,7 +3652,8 @@ function applyFilters() {{
   const groups = Array.from(document.querySelectorAll("#storeGroupList > .store-group"));
   const latest = new Map(groups.map(group => [group, filterStore(group, search)]));
   orderChildren(groups, (a, b) => latest.get(b) - latest.get(a));
-  document.querySelectorAll("#storePanel .store-panel-card").forEach(card => {{
+  if (window.crStoreFilter) window.crStoreFilter(search);
+  else document.querySelectorAll("#storePanel .store-panel-card").forEach(card => {{
     card.classList.toggle("hidden", !matchesItem(card, search));
   }});
   sortTimeline();
@@ -3735,6 +3739,7 @@ document.addEventListener("DOMContentLoaded", () => {{
 }});
 </script>
 """
+    content += '<link rel="stylesheet" href="assets/store-list.css?v=199">\n<script src="assets/store-info.js?v=199"></script>\n<script src="assets/store-list.js?v=199"></script>\n'
     content += '\n<script src="assets/manual-posts-integration.js?v=20261224-151"></script>'
     return html_shell("CardRadar｜大阪日本橋のポケカ買取タイムライン", content,
                       after_theme='<link rel="stylesheet" href="assets/manual-posts-fallback-fix.css?v=20260722-2">\n')
