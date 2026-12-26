@@ -11,9 +11,8 @@ import replay_post as replay
 ROOT = Path(__file__).resolve().parents[1]
 TYPES = dict(zip(['シングル', 'BOX', '定額', 'PSA・鑑定品', '未分類'],
                  ['single', 'box', 'fixed', 'psa', 'other']))
-FIELDS = {'expansions': 'author_id,attachments.media_keys',
+FIELDS = {'expansions': 'attachments.media_keys',
           'tweet.fields': 'author_id,created_at,attachments,entities,note_tweet,edit_history_tweet_ids,withheld',
-          'user.fields': 'username,name,profile_image_url,protected,withheld',
           'media.fields': 'type,url,width,height'}
 LIMIT = 8 * 1024**2
 
@@ -96,7 +95,7 @@ class Ledger:
                 raise ValueError('Unknown cost')
             require(not db.execute("SELECT 1 FROM stops UNION SELECT 1 FROM jobs WHERE state='pending'").fetchone())
             n = db.execute('SELECT count(*) FROM jobs WHERE month=?', (month,)).fetchone()[0]
-            require(1 <= len(ids) <= 3 and (n+len(ids))*27 <= 6500)
+            require(1 <= len(ids) <= 3 and (n+len(ids))*9 <= 6500)
             for sid in ids:
                 require(re.fullmatch('[1-9][0-9]{17,18}', sid) and not self.blocked(sid))
                 db.execute("INSERT INTO jobs VALUES (?,?,'pending')", (sid, month))
@@ -119,7 +118,7 @@ class Ledger:
         self.db.executemany('INSERT OR IGNORE INTO withheld VALUES (?)', ((i,) for i in ids))
 
 
-def normalize(batch, response, grants, saved, state, ledger, *, receive=None, measurement=False):
+def normalize(batch, response, grants, saved, state, ledger, *, receive=None, measurement=False, verified_users=None):
     """Map one simulated GET /2/tweets response. Grants are independent local evidence."""
     require(not response.get('errors') and not response.get('meta', {}).get('next_token'))
     def index(rows, key):
@@ -127,8 +126,9 @@ def normalize(batch, response, grants, saved, state, ledger, *, receive=None, me
         require(len(out) == len(rows))
         return out
     posts = index(response['data'], 'id')
-    users = index(response['includes']['users'], 'id')
-    media = index(response['includes'].get('media', []), 'media_key')
+    require(not measurement or verified_users is not None)
+    users = index(verified_users if verified_users is not None else response['includes']['users'], 'id')
+    media = index(response.get('includes', {}).get('media', []), 'media_key')
     require(posts.keys() == batch.keys() and users.keys() == {p['author_id'] for p in posts.values()})
     require(media.keys() == {k for p in posts.values() for k in p.get('attachments', {}).get('media_keys', [])})
     out, files = [], {}
@@ -140,7 +140,7 @@ def normalize(batch, response, grants, saved, state, ledger, *, receive=None, me
         require(history and history[-1] == sid and u['username'].lower() == row['account'])
         require(isinstance(u['id'], str) and u['id'].isdecimal())
         require(isinstance(history, list) and all(isinstance(i,str) and i.isdecimal() for i in history))
-        if len(history) > 1 or any(ledger.blocked(i) for i in history) or u.get('protected') is not False or u.get('withheld') or p.get('withheld'):
+        if len(history) > 1 or any(ledger.blocked(i) for i in history) or u.get('protected') is not False or u.get('withheld') or 'withheld' in p:
             ledger.suppress(history)
             continue
         stamp = datetime.fromisoformat(p['created_at'])

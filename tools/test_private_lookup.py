@@ -32,22 +32,49 @@ class PrivateLookup(unittest.TestCase):
             registered_snapshot=once.fingerprint(json.loads((once.ROOT/'manual_posts.json').read_text())),
             r2_host=self.host, r2_bucket='offline-only', terms=True, cost_known=True,
             balance_checked=True, no_auto_charge=True, exclusive=True, retention_checked=True,
-            photos=False, photo_rights=False, remaining_tenths_yen=27,
+            photos=False, photo_rights=False, posts_remaining_tenths_yen=9, users_remaining_tenths_yen=54,
+            shops={h:once.directory()[h][0] for h in ['obachan_kaitori','pokekax','lhub_osaka']},
+            stage='users', run='a'*32, source=None, ttl_seconds=3600,
             expires=(datetime.now(timezone.utc)+timedelta(minutes=10)).isoformat())
         self.calls, self.objects = [], {}
         self.token = 'offline-only-'*2
         self.fail = False
+        self.author = '1'
+        self.ticket['refresh'] = list(self.ticket['shops'])
+        self.profiles = [dict(id=str(i),username=h,name='offline',
+            profile_image_url='https://pbs.twimg.com/mock', protected=False)
+            for i,h in enumerate(self.ticket['refresh'],1)]
+
+    def bootstrap(self):
+        self.invoke()
+        self.assertEqual(self.calls,[self.host,'api.x.com',self.host])
+        self.calls.clear()
+        self.key = next(k for k in self.objects if k.endswith('/users.json'))
+        self.ticket.update(stage='posts', run='b'*32, source='a'*32,
+            cache_hash=once.fingerprint(json.loads(self.objects[self.key])))
 
     def exchange(self, method, host, path, headers, body, limit, mime=None):
         self.calls.append(host)
         if host == self.host:
+            key = path.split('?')[0]
+            if method == 'GET':
+                self.assertEqual(headers,{})
+                return self.objects[key]
             self.assertEqual((method, headers), ('PUT', {'If-None-Match':'*'}))
-            key = path.split('?')[0].split('/')[-1]
             if key in self.objects:
                 raise ValueError('412')
             self.objects[key] = body
             return b''
         self.assertEqual(host, 'api.x.com')
+        from urllib.parse import parse_qs
+        params = parse_qs(path.split('?')[1])
+        if path.startswith('/2/users/by?'):
+            self.assertEqual(params['usernames'],[','.join(self.ticket['refresh'])])
+            return json.dumps(dict(data=self.profiles)).encode()
+        self.assertTrue(path.startswith('/2/tweets?'))
+        self.assertNotIn('user.fields',params)
+        self.assertEqual(params['expansions'],['attachments.media_keys'])
+        self.assertIn('author_id',params['tweet.fields'][0])
         self.assertIn('entities', path)
         self.assertIn('note_tweet', path)
         if self.fail:
@@ -56,15 +83,16 @@ class PrivateLookup(unittest.TestCase):
             url = 'https://t.co/'+i
             return dict(text=url, entities=dict(urls=[dict(start=0, end=len(url), url=url,
                                                            display_url=i+'.invalid')]))
-        post = dict(id=SID, author_id='1', edit_history_tweet_ids=[SID],
+        post = dict(id=SID, author_id=self.author, edit_history_tweet_ids=[SID],
                     created_at='2020-01-01T00:00:00Z', note_tweet=part('long'), **part('short'))
-        user = dict(id='1', protected=False, username='Obachan_kaitori')
-        return json.dumps(dict(data=[post], includes=dict(users=[user]))).encode()
+        return json.dumps(dict(data=[post])).encode()
 
     def invoke(self):
         keys = dict(R2_ENDPOINT='https://'+self.host, R2_BUCKET='offline-only',
                     R2_ACCESS_KEY_ID='A'*32, R2_SECRET_ACCESS_KEY='B'*48)
-        with patch.dict(os.environ,dict(self.env, **keys),clear=True), patch.object(signer,'ENABLED',True):
+        self.env['STAGE'] = self.ticket['stage']
+        scope = tuple(self.ticket[k] for k in ('stage','run','source'))
+        with patch.dict(os.environ,dict(self.env, **keys),clear=True), patch.object(signer,'ENABLED',True), patch.object(signer,'SCOPE',scope):
             signer.main()
         path = Path(self.env['RUNNER_TEMP'])/'lookup-puts.json'
         self.assertEqual(path.stat().st_mode & 0o777, 0o600)
@@ -75,8 +103,10 @@ class PrivateLookup(unittest.TestCase):
         self.assertFalse(path.exists())
 
     def test_receipt_and_duplicate(self):
+        self.bootstrap()
         self.invoke()
-        with ZipFile(BytesIO(self.objects['result.zip'])) as z:
+        with ZipFile(BytesIO(next(v for k,v in self.objects.items() if k.endswith('/result.zip')))) as z:
+            self.assertEqual(json.loads(z.read('receipt.json'))['records'][0]['verified_user']['id'],'1')
             fields = json.loads(z.read('receipt.json'))['records'][0]['text_fields']
             for key, i in [('regular','short'),('note_tweet','long')]:
                 entity = fields[key]['urls'][0]
@@ -84,23 +114,68 @@ class PrivateLookup(unittest.TestCase):
                 self.assertEqual(entity['url'], 'https://t.co/'+i)
         with self.assertRaisesRegex(SystemExit,'STOP'):
             self.invoke()
-        self.assertEqual(self.calls,[self.host,'api.x.com',self.host,self.host])
+        self.assertEqual(self.calls,[self.host,self.host,'api.x.com',self.host,self.host,self.host])
 
     def test_stop(self):
+        self.bootstrap()
         self.fail = True
         with self.assertRaisesRegex(SystemExit,'STOP'):
             self.invoke()
-        self.assertEqual(self.calls,[self.host,'api.x.com'])
+        self.assertEqual(self.calls,[self.host,self.host,'api.x.com'])
 
     def test_gates(self):
-        for change in [dict(remaining_tenths_yen=26),dict(photos=True, photo_rights=True),
+        self.bootstrap()
+        for change in [dict(posts_remaining_tenths_yen=8),dict(photos=True, photo_rights=True),
                        dict(registered_snapshot='bad'),dict(expires='2001-01-01T00:00:00Z')]:
             with patch.dict(self.ticket, change), self.assertRaisesRegex(SystemExit,'STOP'):
                 self.invoke()
         self.token = ''
         with self.assertRaisesRegex(SystemExit,'STOP'):
             self.invoke()
+        self.assertNotIn('api.x.com',self.calls)
+
+    def test_identity(self):
+        self.bootstrap()
+        self.author = '2'
+        with self.assertRaisesRegex(SystemExit,'STOP'):
+            self.invoke()
+        self.assertEqual(self.calls,[self.host,self.host,'api.x.com'])
+
+    def test_bad_cache(self):
+        self.bootstrap()
+        original = self.objects[self.key]
+        for change in [dict(id='8'),dict(protected=True),dict(withheld={}),dict(protected=None),
+                       dict(username='different'),dict(checked_at='2020-01-01T00:00:00Z')]:
+            cache = json.loads(original)
+            cache['users']['obachan_kaitori'].update(change)
+            self.objects[self.key] = json.dumps(cache).encode()
+            self.ticket['cache_hash'] = once.fingerprint(cache)
+            with self.assertRaisesRegex(SystemExit,'STOP'):
+                self.invoke()
+        self.objects[self.key] = original
+        with self.assertRaisesRegex(SystemExit,'STOP'):
+            self.invoke()
+        self.assertNotIn('api.x.com',self.calls)
+
+    def test_refresh(self):
+        self.bootstrap()
+        self.ticket.update(stage='users', refresh=['pokekax'])
+        self.profiles = self.profiles[1:2]
+        self.invoke()
+        updated = json.loads(self.objects[self.key.replace('a'*32,'b'*32)])
+        self.assertEqual(updated['users']['lhub_osaka'],json.loads(self.objects[self.key])['users']['lhub_osaka'])
+
+    def test_user_gates(self):
+        for change in [dict(users_remaining_tenths_yen=53),dict(refresh=['pokekax']),
+                       dict(shops=dict(ds_nipponbashi='dragonstar-nihonbashi-honten',
+                                       pokekax='cardex', lhub_osaka='lhub-osaka'))]:
+            with patch.dict(self.ticket,change), self.assertRaisesRegex(SystemExit,'STOP'):
+                self.invoke()
         self.assertFalse(self.calls)
+        self.profiles[0].pop('protected')
+        with self.assertRaisesRegex(SystemExit,'STOP'):
+            self.invoke()
+        self.assertEqual(self.calls,[self.host,'api.x.com'])
 
 
 if __name__ == '__main__':
