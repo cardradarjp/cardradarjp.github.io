@@ -10,11 +10,11 @@ import tempfile
 from urllib.parse import parse_qs, urlencode, urlsplit
 from zipfile import ZipFile
 
-from selected_lookup import Ledger, LIMIT, ROOT, lookup_plan, normalize, replay, require, select
+from sign_lookup import PREFIX, paths
+from selected_lookup import directory, Ledger, LIMIT, ROOT, lookup_plan, normalize, replay, require, select
 
 # No runtime flag can unlock this revision. Bind to one approved ticket and bucket.
 APPROVED = None
-PREFIX = '/cardradar/first-lookup/'
 OWNER = 'cardradarjp'
 
 
@@ -57,7 +57,7 @@ def exchange(method, host, path, headers, body, limit, mime=None):
         conn.close()
 
 
-def signed(url, name, deadline, host, bucket):
+def signed(url, name, deadline, host, bucket, get=False):
     u = urlsplit(url)
     require(re.fullmatch(r'[0-9a-f]{32}\.r2\.cloudflarestorage\.com', host))
     require(re.fullmatch(r'[a-z0-9][a-z0-9-]{1,61}[a-z0-9]', bucket))
@@ -75,13 +75,23 @@ def signed(url, name, deadline, host, bucket):
     require(re.fullmatch('[a-zA-Z0-9]+', scope[0])
             and scope[1:] == [params['X-Amz-Date'][0][:8], 'auto', 's3', 'aws4_request'])
     require(params['X-Amz-Algorithm'] == ['AWS4-HMAC-SHA256'] and
-            params['X-Amz-SignedHeaders'] == ['host;if-none-match'] and
+            params['X-Amz-SignedHeaders'] == ['host' if get else 'host;if-none-match'] and
             re.fullmatch('[a-f0-9]{64}', params['X-Amz-Signature'][0]))
     start = datetime.strptime(params['X-Amz-Date'][0], '%Y%m%dT%H%M%SZ').replace(tzinfo=timezone.utc)
     ttl = int(params['X-Amz-Expires'][0])
-    require(0 < ttl <= 3600 and start.timestamp() <= datetime.now(timezone.utc).timestamp()
+    require(0 < ttl <= 900 and start.timestamp() <= datetime.now(timezone.utc).timestamp()
             and start.timestamp()+ttl >= deadline)
     return u.path+'?'+u.query
+
+
+def validate_user(handle, slug, u):
+    require(u['slug'] == slug and handle == u['handle'] == u['username'].lower())
+    require(re.fullmatch('[1-9][0-9]{0,19}', u['id']) and isinstance(u['name'], str) and u['name'].strip())
+    require(re.fullmatch(r'https://pbs\.twimg\.com/[^\s]+', u['profile_image_url']))
+    require(u['protected'] is False and u['withheld'] is None)
+    require(type(u['ttl_seconds']) is int and 0 < u['ttl_seconds'] <= 30*86400)
+    checked = datetime.fromisoformat(u['checked_at'])
+    require(checked.tzinfo and checked <= datetime.now(timezone.utc))
 
 
 def execute(ticket, env, work):
@@ -103,6 +113,71 @@ def execute(ticket, env, work):
     registered = json.loads((ROOT/'manual_posts.json').read_text())
     require(ticket['registered_snapshot'] == fingerprint(registered))
     # Only an explicitly approved trailing append may already be registered.
+    stage = ticket['stage']
+    require(env['STAGE'] == stage)
+    names = paths(stage, ticket['run'], ticket['source'])
+    host, bucket = ticket['r2_host'], ticket['r2_bucket']
+    targets = {k: signed(env[k], name, deadline.timestamp(), host, bucket, k == 'CACHE_GET')
+               for k, name in names.items()}
+    token = env['CARDRADAR_X_BEARER_TOKEN']
+    require(re.fullmatch(r'[A-Za-z0-9._~%+/=-]{20,4096}', token))
+    ttl = ticket['ttl_seconds']
+    require(type(ttl) is int and 0 < ttl <= 30*86400)
+    shops = directory()
+    cohort = ticket['shops']
+    require(isinstance(cohort, dict) and len(cohort) == len(set(cohort.values())) == 3)
+    for handle, slug in cohort.items():
+        require(shops[handle][0] == slug and shops[handle][2] != 'dragonstar')
+
+    def put(key, payload):
+        check_time()
+        exchange('PUT', host, targets[key], {'If-None-Match':'*'}, payload, 0)
+
+    def budget(cost):
+        amount = ticket[stage+'_remaining_tenths_yen']
+        require(type(amount) is int and cost <= amount <= 6500)
+
+    users = {}
+    if 'CACHE_GET' in names:
+        check_time()
+        cache = json.loads(exchange('GET', host, targets['CACHE_GET'], {}, None, 65536))
+        require(fingerprint(cache) == ticket['cache_hash'] and cache['run'] == ticket['source'])
+        users = cache['users']
+        require(users.keys() == cohort.keys())
+        for h, u in users.items():
+            validate_user(h, cohort[h], u)
+        require(len({u['id'] for u in users.values()}) == len(users))
+
+    if stage == 'users':
+        handles = ticket['refresh']
+        require(isinstance(handles, list) and 1 <= len(handles) == len(set(handles)) <= 3)
+        require(set(handles) <= cohort.keys() and (users or set(handles) == cohort.keys()))
+        require(ticket['photos'] is False and env.get('PHOTOS','skip') == 'skip')
+        budget(18*len(handles))
+        put('RESERVE_PUT', json.dumps(dict(ticket=APPROVED, attempts=1, sha=env['GITHUB_SHA'],
+            run=env['GITHUB_RUN_ID'], tenths_yen=18*len(handles))).encode())
+        check_time()
+        params = {'usernames':','.join(handles),
+                  'user.fields':'username,name,profile_image_url,protected,withheld'}
+        raw = exchange('GET', 'api.x.com', '/2/users/by?'+urlencode(params),
+                       {'Authorization':'Bearer '+token}, None, 65536, 'application/json')
+        response = json.loads(raw)
+        require(response.get('errors', []) == [] and 'next_token' not in response.get('meta', {}))
+        require(len(response['data']) == len(handles))
+        pending = set(handles)
+        for item in response['data']:
+            h = item['username'].lower()
+            pending.remove(h)
+            require('withheld' not in item and (h not in users or users[h]['id'] == item['id']))
+            u = {k:item[k] for k in ('id','username','name','profile_image_url','protected')}
+            u.update(slug=cohort[h], handle=h, withheld=None, ttl_seconds=ttl,
+                     checked_at=datetime.now(timezone.utc).isoformat())
+            validate_user(h, cohort[h], u)
+            users[h] = u
+        require(not pending and len({u['id'] for u in users.values()}) == 3)
+        put('RESULT_PUT', json.dumps(dict(run=ticket['run'], users=users)).encode())
+        return
+
     n = ticket['appended']
     require(type(n) is int and n in (0, len(ticket['registrations'])))
     if n:
@@ -114,22 +189,18 @@ def execute(ticket, env, work):
     photos = ticket['photos']
     require(type(photos) is bool and (not photos or
             (env.get('PHOTOS') == 'approve-12-96MiB' and ticket['photo_rights'] is True)))
-    charge = len(batch)*27
-    require(type(ticket['remaining_tenths_yen']) is int and charge <= ticket['remaining_tenths_yen'] <= 6500)
-    # Destination is pinned by the approved fingerprint, never published in Git.
-    host, bucket = ticket['r2_host'], ticket['r2_bucket']
-    targets = {k: signed(env[k], name, deadline.timestamp(), host, bucket) for k, name in
-               [('RESERVE_PUT', 'reservation.json'), ('RESULT_PUT', 'result.zip')]}
-    token = env['CARDRADAR_X_BEARER_TOKEN']
-    require(re.fullmatch(r'[A-Za-z0-9._~%+/=-]{20,4096}', token))
+    charge = len(batch)*9
+    budget(charge)
+    selected = {row['account']:users[row['account']] for row in batch.values()}
+    for sid, row in batch.items():
+        u = selected[row['account']]
+        require(u['id'] == ticket['authors'][sid] and u['slug'] == row['slug'])
+        require(datetime.fromisoformat(u['checked_at']).timestamp()+min(ttl,u['ttl_seconds'])
+                >= deadline.timestamp())
     ledger = Ledger(work)
     ledger.reserve(batch, True)
     reservation = dict(ticket=APPROVED, ids=list(batch), tenths_yen=charge, attempts=1,
                        run=env['GITHUB_RUN_ID'], sha=env['GITHUB_SHA'], photos=photos)
-    def put(key, payload):
-        check_time()
-        exchange('PUT', host, targets[key], {'If-None-Match':'*'}, payload, 0)
-
     try:
         put('RESERVE_PUT', json.dumps(reservation).encode())
         plan = lookup_plan(batch)
@@ -137,21 +208,19 @@ def execute(ticket, env, work):
         raw = exchange('GET', 'api.x.com', plan['path']+'?'+urlencode(plan['params']),
                        {'Authorization':'Bearer '+token}, None, 2*1024**2, 'application/json')
         response = json.loads(raw)
-        require(not response.get('errors') and len(response['data']) == len(batch))
+        require(response.get('errors', []) == [] and len(response['data']) == len(batch))
         grants = {}
-        require(not response.get('meta', {}).get('next_token'))
-        require({u['id'] for u in response['includes']['users']} == set(ticket['authors'].values()))
-        require(all(u.get('protected') is False and not u.get('withheld')
-                    for u in response['includes']['users']))
+        require('next_token' not in response.get('meta', {}))
+        require('users' not in response.get('includes', {}))
         for post in response['data']:
             sid = post['id']
-            require(post['author_id'] == ticket['authors'][sid] and not post.get('withheld')
+            require(post['author_id'] == ticket['authors'][sid] and 'withheld' not in post
                     and post['edit_history_tweet_ids'] == [sid])
             keys = post.get('attachments', {}).get('media_keys', [])
             require(len(set(keys)) == len(keys) <= 4)
             if photos:
                 grants[sid] = dict(author_id=post['author_id'], media={
-                    m['media_key']: dict(url=m.get('url')) for m in response['includes'].get('media', [])
+                    m['media_key']: dict(url=m.get('url')) for m in response.get('includes', {}).get('media', [])
                     if m['media_key'] in keys})
         evidence = {}
         def receive(photo, name):
@@ -171,12 +240,13 @@ def execute(ticket, env, work):
 
         state = dict(images={}, cache={})
         rows, files = normalize(batch, response, grants, work, state, ledger,
-                                receive=receive, measurement=True)
+                                receive=receive, measurement=True, verified_users=selected.values())
         require(len(rows) == len(batch))
         if photos:
             require(all(len(r['photos']) == len(grants[r['id']]['media']) for r in rows))
         for row in rows:
             row['author_id'] = ticket['authors'][row['id']]
+            row['verified_user'] = selected[row['account']]
             row['text_fields'] = text_fields(next(p for p in response['data'] if p['id'] == row['id']))
         result = dict(reservation=reservation, records=rows, evidence=evidence, layouts=state)
         buf = BytesIO()
@@ -200,9 +270,10 @@ def main():
             puts = json.loads(handoff.read_text())
         finally:
             handoff.unlink(missing_ok=True)
-        require(set(puts) == {'RESERVE_PUT', 'RESULT_PUT'})
+        ticket = json.loads(os.environ['MEASUREMENT_TICKET'])
+        require(set(puts) == paths(ticket['stage'],ticket['run'],ticket['source']).keys())
         with tempfile.TemporaryDirectory() as tmp:
-            execute(json.loads(os.environ['MEASUREMENT_TICKET']), dict(os.environ, **puts), Path(tmp))
+            execute(ticket, dict(os.environ, **puts), Path(tmp))
     except Exception:
         raise SystemExit('STOP. Verify reservation and billing. Do not retry.') from None
     print('Private receipt stored. Reconcile billing. Do not retry.')

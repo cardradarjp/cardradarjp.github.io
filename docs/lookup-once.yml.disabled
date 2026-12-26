@@ -2,6 +2,11 @@ name: Private lookup once
 on:
   workflow_dispatch:
     inputs:
+      stage:
+        type: choice
+        options: [stop, users, posts]
+        default: stop
+        required: true
       measure:
         type: choice
         options: [stop, approve-one-lookup]
@@ -31,6 +36,7 @@ jobs:
     timeout-minutes: 9
     env:
       APPROVED_SHA: ${{ vars.LOOKUP_APPROVED_SHA }}
+      STAGE: ${{ inputs.stage }}
       MEASURE: ${{ inputs.measure }}
     steps:
       - uses: actions/checkout@b4ffde65f46336ab88eb53be808477a3936bae11

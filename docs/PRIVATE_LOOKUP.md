@@ -1,22 +1,23 @@
-# 初回の非公開Lookup（#192）
+# 非公開User台帳と単発Post取得（#194）
 
-未登録。docs/lookup-once.yml.disabled の false、sign_lookup.ENABLED=False、lookup_once.APPROVED=None で停止する。現行の登録、公開画面、R2試験とは独立。#171〜177 の登録差分・取得・解析と現行 r2_probe.lookup_puts を使用。オフライン確認はリポジトリ直下で python3 -B tools/test_private_lookup.py を実行する。試験中の保存成功表示はメモリ上の模擬応答だけを示す。
+#193の承認票を分離。未登録テンプレートの false、sign_lookup.ENABLED=False、SCOPE=None、lookup_once.APPROVED=None がロック。現行サイトや登録処理への配信なし。python3 -B tools/test_private_lookup.py は模擬保存のみ。
 
-## 別承認で準備するもの
+## 事前準備（別承認）
 
-- 本人が既存の登録書式から新規1〜3件を選ぶ。既知の著者数値IDを別途照合し、既出・表示保留分は対象外。追加の著者検索はしない。既存JSONを変更しない場合は appended=0。登録済み差分の場合は末尾の全対象件数を指定する。登録時に先頭挿入されたものや一致しないものは停止する。
-- 非公開の承認票は registrations（url/account/statusId/store/category）、authors（投稿ID→著者ID、いずれも文字列）、appended、registered_snapshot（manual_posts.json 全体をJSONとして読み fingerprint）、r2_host（ホストのみ）、r2_bucket、expires（時差付きISO日時）、remaining_tenths_yen（今月の確認済み残予算、最大6500）、photos、photo_rights と確認済み真偽値 terms / cost_known / balance_checked / no_auto_charge / exclusive / retention_checked。対象、利用・保存権限、非公開設定、鍵期限、保持期限、削除担当、他の取得停止、残高、課金単価と自動チャージ無効を本人が確認してから確定する。テストの値は使用しない。
-- 一括1回。従来単価 Post $0.005、User $0.010、各最大3件で $0.015 / $0.030 / $0.045。内部予約は1件2.7円。実費上限保証なし。画像は既定無効。別途許諾・転送費確認と承認がある場合だけ1投稿4枚まで、1枚8 MiB、計12枚96 MiBまで。R2はStandardの条件付きPUT 2回と保存、後の回収・削除等の使用量を別に確認する。
-- 信頼済み環境で承認票を fingerprint（JSONをPython json.dumps(sort_keys=True)で直列化してUTF-8のSHA256）し、その値だけを APPROVED に固定する。鍵や原票をGitに置かない。署名入口とジョブのロック解除・workflow登録・main反映は別レビューと承認が必要。実行環境で Pillow 13.0.0 が使えることも必要。未導入なら停止し、固定wheelとハッシュの承認後に別途準備する。自動インストールなし。
+- 対象は既存店舗から本人指定のドラスタ以外の3店舗。shops は小文字公式handle→slug の辞書。テスト値は使わない。公開状態、公式アカウント、保存許諾、期限・削除担当、非公開バケットと鍵期限、他取得停止、残高、単価、自動チャージ無効を確認する。承認票は terms、cost_known、balance_checked、no_auto_charge、exclusive、retention_checked がすべて真。
+- 共通項目は shops、stage、run（新規32桁小文字hex）、source、ttl_seconds（本人指定の有効秒数、1〜2592000。規約上の保証期間ではない）、registered_snapshot（manual_posts.json 全体の fingerprint）、r2_host（ホストのみ）、r2_bucket、photos、expires（時差付きISO日時）。月内の各残枠は0.1円単位の整数、各6500以下。本人が別枠の合計と過去消費を確認する。自動集計はしない。
+- 初回 stage=users、source=null、refresh は3店舗のhandle全件、photos=false、users_remaining_tenths_yen を指定。/2/users/by 1回。User $0.010×3=$0.030、180円/USD換算5.4円。公式応答でprotected=false必須、要求したwithheldが存在すれば停止。制限フィールド非返却は台帳にnullで記録。本人が非公開で結果のID・handle・店舗を照合する。表示用プロフィール画像はURLのみ保存。
+- 更新は stage=users、refresh に必要な1〜3店舗だけを指定。source に承認済み直近User世代のrun、cache_hash にその users.json 全体の fingerprint を指定。新世代へ保存し、未更新店舗の照合日時と有効秒数は引き継ぐ。1店舗あたり$0.010。ID・handle変更時は自動再割当不可。名称・プロフィール変更兆候、制限・削除通知、取得失敗時は旧世代の利用を止め、本人が再照合。期限内でも現在の公開可否を保証しない。
+- stage=posts も source と cache_hash 必須。対象の有効期間は台帳と承認票の短い方で実行期限まで有効なこと。registrations（url/account/statusId/store/category）、台帳から確認した authors（投稿ID→著者数値ID、両方文字列）、appended（未登録なら0、登録済み差分なら末尾一致全件数）、posts_remaining_tenths_yen を指定。既出IDは対象外。/2/tweets 1回、User展開なし、1〜3件で$0.005〜0.015、初回3User込みで最大$0.045（8.1円）。実費保証なし。写真は既定無効、別承認時だけ photos と photo_rights を真、操作時 approve-12-96MiB を指定。最大12枚、各8 MiB。画像、R2、runner、税・為替等は別途確認。
 
 ## 本人操作（現在は行わない）
 
-1. GitHubの設定で既存のmain限定環境 cardradar-r2 に非公開承認票を Environment Secret MEASUREMENT_TICKET として登録する。既存R2の4項目・リポジトリのBearerは再入力不要。Secretsはチャット・Issue・dispatch入力へ転記しない。
-2. 登録後の確定main SHAをリポジトリ変数 LOOKUP_APPROVED_SHA に設定する。R2試験の承認変数は使わない。キュー時間を考慮し、取得開始時点で期限まで約10分（最大14分）に合わせる。本人がActionsのmainから approve-one-lookup を1回だけ選択する。写真は skip のまま。写真別承認時のみ承認票の両フラグと approve-12-96MiB を揃える。
-3. 終了後は承認変数・一時承認票を解除。失敗・中断・結果不明でも再送しない。Consoleの実費と非公開R2を照合する。予約ありで結果なしは消費不明として扱う。
+1. 各段階で新しい承認票の fingerprint（JSONを Python json.dumps(sort_keys=True) で直列化、UTF-8のSHA256）を APPROVED に、(stage, run, source) を SCOPE に固定。実行ごとにロック解除と登録を別途レビュー・承認。mainの確定SHAのみ有効。Pillow 13.0.0 がなければ停止し固定依存の準備を別途承認。原票や鍵はGitに入れない。
+2. 本人がGitHubのmain限定環境 cardradar-r2 に一時Secret MEASUREMENT_TICKET、リポジトリ変数 LOOKUP_APPROVED_SHA に確定SHAを登録。既存R2の4項目とBearerの再入力不要。取得開始時の期限残りは最大14分。Actionsのmainで承認段階と approve-one-lookup を選択し、写真は通常 skip。本人が1回だけ実行。
+3. 終了時に承認変数・一時Secret解除。中断・不明でも再送や別runでの再申請を行わず、Consoleと予約・結果を照合。結果確認後に次段階を別承認。運用全体を自動化する台帳ではない。
 
-## 保存と終了
+## 保存・終了
 
-原鍵は署名ステップ限定。条件付きPUT専用署名2本（900秒）をrunner一時領域の0600ファイルで渡し、取得ステップで読み取り直後に削除。ステップ間は同一runnerで完全な隔離ではない。デバッグ・未審査コード・ログ転記・artifact・cache禁止。固定の cardradar/first-lookup/reservation.json が先着1回を保護する。412、通信異常、応答不整合は即停止。既存の result.zip が単独で残る場合も実行しない。事前に両キーの未使用を本人が確認する。
+原鍵は署名ステップのみ。署名は900秒、runnerの0600一時ファイルから読取直後に削除。同一runner内は完全隔離ではない。デバッグ、ログ転記、artifact、cache禁止。cardradar/verified-lookup/{stage}/{run}/ 以下に条件付きPUTで reservation.json を先に確保し、users.json または result.zip を保存。使用済みキーは再利用しない。承認世代だけ署名GET。予約済み・不一致・異常で停止。初回はR2 PUT 2回、更新・PostはGET 1回とPUT 2回が正常時の目安。
 
-同プレフィックスの result.zip は本人のみ回収。receipt.json 内の records[].text_fields は regular と note_tweet の本文・URL位置・url・display_url を別々に保持する。後続表示は同じ本文の対応するラベルと元リンクを組み合わせ、欠落時は表示保留。自動公開なし。原応答は保存しない。写真承認時は画像と解析結果も入る。削除・非公開化・編集・期限到達時は公開利用を停止し、本人がR2と回収先・複製の該当結果を削除して確認する。予約にもIDがあるため、再実行経路の廃止・失効と費用照合を済ませ、保持期限内に予約も削除する。予約を消しての再利用は禁止。継続運用の共有台帳ではない。
+本人のみ回収。receipt.json の records[].verified_user と text_fields は照合済み情報と通常・Noteの本文、位置、url、display_url を保持。欠落時は表示保留。原応答の丸ごと保存なし。削除・非公開化・編集・期限時は利用を止め、本人が全世代・回収先・複製から該当結果を除去し確認する。実行経路の失効と費用照合後、期限内に予約も削除。削除後のキー再利用は禁止。
