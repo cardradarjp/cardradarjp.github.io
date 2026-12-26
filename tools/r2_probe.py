@@ -8,6 +8,9 @@ import os
 import re
 import secrets
 import sys
+import socket
+import ssl
+import time
 from urllib.parse import quote, urlencode, urlsplit
 
 ENABLED = True
@@ -81,19 +84,41 @@ def probe(urls):
         u = urlsplit(urls[method])
         require(u.scheme == 'https' and u.netloc == target.netloc and u.path == target.path and u.query)
     # The duplicate and missing-header writes are intentional negative controls.
-    for method, expected, conditional, anonymous in (
+    for stage, (method, expected, conditional, anonymous) in enumerate((
             ('PUT',200,True,False), ('PUT',412,True,False), ('PUT',403,False,False),
             ('GET',200,False,False), ('GET',403,False,True), ('DELETE',204,False,False),
-            ('GET',404,False,False)):
+            ('GET',404,False,False)), 1):
+        # R2 limits same-key writes to one per second. Never retry a failure.
+        if stage in (2, 3, 6):
+            time.sleep(1.25)
+        status = 0
+        reason = 'TRANSPORT'
         path = target.path if anonymous else target.path+'?'+urlsplit(urls[method]).query
         conn = HTTPSConnection(target.netloc, timeout=10)
         try:
             conn.request(method, path, body=PAYLOAD if method == 'PUT' else None,
                          headers={'If-None-Match':'*'} if conditional else {})
             with conn.getresponse() as response:
-                require(response.status == expected)
+                status = response.status if type(response.status) is int and 100 <= response.status <= 599 else 0
+                reason = {429:'RATE', 412:'PRECONDITION', 401:'AUTH', 403:'FORBIDDEN',
+                          404:'NOT_FOUND'}.get(status, 'UNEXPECTED_HTTP')
+                require(status == expected)
+                reason = 'READ'
                 if method == 'GET' and expected == 200:
-                    require(response.read(1025) == PAYLOAD)
+                    body = response.read(1025)
+                    reason = 'CONTENT'
+                    require(body == PAYLOAD)
+        except Exception as exc:
+            if isinstance(exc, TimeoutError):
+                reason = 'TIMEOUT'
+            elif isinstance(exc, socket.gaierror):
+                reason = 'DNS'
+            elif isinstance(exc, ssl.SSLError):
+                reason = 'TLS'
+            elif isinstance(exc, ConnectionError):
+                reason = 'CONNECTION'
+            print(f'R2 stage={stage} http={status:03d} reason={reason}', flush=True)
+            raise
         finally:
             conn.close()
 
