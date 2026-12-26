@@ -1,0 +1,51 @@
+name: CardRadar R2 preflight only
+on:
+  workflow_dispatch:
+    inputs:
+      confirmation:
+        description: "無料枠と期限を確認し、R2のみ最大7回を承認"
+        required: true
+        type: choice
+        default: locked
+        options: [locked, approve-r2-only]
+permissions:
+  contents: read
+concurrency:
+  group: cardradar-r2-preflight
+  cancel-in-progress: false
+jobs:
+  probe:
+    if: >-
+      github.event_name == 'workflow_dispatch' &&
+      github.repository == 'cardradarjp/cardradarjp.github.io' &&
+      github.ref == 'refs/heads/main' &&
+      github.actor == 'cardradarjp' &&
+      github.triggering_actor == 'cardradarjp' &&
+      github.run_attempt == '1' &&
+      inputs.confirmation == 'approve-r2-only' &&
+      github.sha == vars.R2_APPROVED_SHA
+    environment: cardradar-r2
+    runs-on: ubuntu-24.04
+    timeout-minutes: 4
+    steps:
+      - uses: actions/checkout@b4ffde65f46336ab88eb53be808477a3936bae11
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+          sparse-checkout: tools/r2_probe.py
+          sparse-checkout-cone-mode: false
+      - name: Verify reviewed code
+        run: |
+          test "${RUNNER_DEBUG:-0}" != 1
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          echo 'c93ca88250f985ae0efb28cf508d7cfc9817b542beb9bc9d28eee9dde3a623af  tools/r2_probe.py' | sha256sum --check --status
+      - name: R2 only
+        if: success() && runner.debug != '1'
+        env:
+          R2_CONFIRM: ${{ inputs.confirmation }}
+          R2_APPROVED_SHA: ${{ vars.R2_APPROVED_SHA }}
+          R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          R2_ENDPOINT: ${{ secrets.R2_ENDPOINT }}
+          R2_BUCKET: ${{ secrets.R2_BUCKET }}
+        run: /usr/bin/python3.12 -I -S -B tools/r2_probe.py
