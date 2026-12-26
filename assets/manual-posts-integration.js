@@ -109,19 +109,38 @@
       if (!response.ok) return;
       const items = await response.json();
       const cards = [];
-      items.slice().sort((a,b) => String(b.registeredAt || '').localeCompare(String(a.registeredAt || ''))).forEach(item => {
+      items.forEach(item => {
         // Keep archived manual Dragon Star items in storage, not in the live list.
         const isDragonStar = /^(ドラスタ|ドラゴンスター)/.test(normalizeName(item?.store));
         if (isDragonStar && /^\d{4}-\d{2}-\d{2}/.test(item?.registeredAt || '') && item.registeredAt.slice(0,10) < '2026-12-20') return;
         if (!item?.statusId || document.querySelector(`[data-manual-post="true"][data-status="${CSS.escape(String(item.statusId))}"]`)) return;
         const group = findStoreGroup(item.store);
-        const rail = group?.querySelector('.store-post-carousel');
+        const account = group?.dataset.manualAccount;
+        if (account && account.toLowerCase() !== String(item.account).toLowerCase()) return;
+        let rail = group?.querySelector('.store-post-carousel');
+        if (!rail && account) {
+          rail = document.createElement('div');
+          rail.className = 'store-post-carousel';
+          group.append(rail);
+          delete group.dataset.waiting;
+          group.classList.remove('is-waiting');
+          group.querySelector('.store-status-badge')?.remove();
+          group.dataset.defaultMeta = group.dataset.expandedMeta = '手動登録';
+          group.querySelector('.store-group-meta').textContent = '手動登録';
+        }
         if (!rail) return;
         const card = makeCard(item);
+        if (typeof postTime === 'function') {
+          card.dataset.brand = group.dataset.brand;
+          card.dataset.search = [item.store, item.category, account ? '@' + item.account : item.account].join(' ');
+          card.dataset.rangeExpanded = '1';
+          card.dataset.rangeDefault = '1';
+        }
         rail.prepend(card);
         cards.push(card);
         group.dataset.types = `${group.dataset.types || ''} ${typeMap[item.category] || 'x_post_other'}`.trim();
       });
+      if (cards.length && typeof postTime === 'function') applyFilters();
       await renderEmbeds(cards);
     } catch (error) {
       console.warn('CardRadar manual posts could not be loaded.', error);
@@ -133,8 +152,8 @@
 })();
 
 /* Load the separately verified photo-only rollout on the area page. */
-if (location.pathname === '/osaka-nihonbashi.html') {
+if (['/osaka-nihonbashi.html', '/osaka-nihonbashi'].includes(location.pathname)) {
   const cardRadarPhotoPilot = document.createElement('script');
-  cardRadarPhotoPilot.src = '/assets/cardradar-photo-osaka-nihonbashi.js?v=1';
+  cardRadarPhotoPilot.src = '/assets/cardradar-photo-osaka-nihonbashi.js?v=8';
   document.head.append(cardRadarPhotoPilot);
 }
