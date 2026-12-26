@@ -11,6 +11,7 @@ import sys
 import socket
 import ssl
 import time
+import xml.etree.ElementTree as ET
 from urllib.parse import quote, urlencode, urlsplit
 
 ENABLED = True
@@ -84,7 +85,7 @@ def probe(urls):
         u = urlsplit(urls[method])
         require(u.scheme == 'https' and u.netloc == target.netloc and u.path == target.path and u.query)
     # The duplicate and missing-header writes are intentional negative controls.
-    for stage, (method, expected, conditional, anonymous) in enumerate((
+    for stage, (method, expected, conditional, tamper_expiry) in enumerate((
             ('PUT',200,True,False), ('PUT',412,True,False), ('PUT',403,False,False),
             ('GET',200,False,False), ('GET',403,False,True), ('DELETE',204,False,False),
             ('GET',404,False,False)), 1):
@@ -93,7 +94,11 @@ def probe(urls):
             time.sleep(1.25)
         status = 0
         reason = 'TRANSPORT'
-        path = target.path if anonymous else target.path+'?'+urlsplit(urls[method]).query
+        path = target.path+'?'+urlsplit(urls[method]).query
+        if tamper_expiry:
+            # Same signed GET as stage 4, with only its signed TTL changed.
+            require(path.count('&X-Amz-Expires=300&') == 1)
+            path = path.replace('&X-Amz-Expires=300&', '&X-Amz-Expires=301&')
         conn = HTTPSConnection(target.netloc, timeout=10)
         try:
             conn.request(method, path, body=PAYLOAD if method == 'PUT' else None,
@@ -104,6 +109,14 @@ def probe(urls):
                           404:'NOT_FOUND'}.get(status, 'UNEXPECTED_HTTP')
                 require(status == expected)
                 reason = 'READ'
+                if tamper_expiry:
+                    reason = 'SIGNATURE_CONTROL'
+                    raw = response.read(8193)
+                    require(len(raw) <= 8192 and b'<!' not in raw and b'\x00' not in raw)
+                    root = ET.fromstring(raw.decode('utf-8'))
+                    require(root.tag in ('Error', '{http://s3.amazonaws.com/doc/2006-03-01/}Error'))
+                    codes = root.findall('{*}Code')
+                    require(len(codes) == 1 and not len(codes[0]) and codes[0].text == 'SignatureDoesNotMatch')
                 if method == 'GET' and expected == 200:
                     body = response.read(1025)
                     reason = 'CONTENT'

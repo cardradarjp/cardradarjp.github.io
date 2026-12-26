@@ -38,7 +38,7 @@ jobs:
         run: |
           test "${RUNNER_DEBUG:-0}" != 1
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
-          echo '6cf0ace1a734d4493e998006103795090c11fd4e0eabedb64c3f179e6230c4aa  tools/r2_probe.py' | sha256sum --check --status
+          echo '5454cc1eca47893500bc11d6ea4d0ada82530b33dfc595b8362f3192a4e2f9b7  tools/r2_probe.py' | sha256sum --check --status
       - name: R2 only
         if: success() && runner.debug != '1'
         env:
