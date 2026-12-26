@@ -6,8 +6,6 @@ from pathlib import Path
 import re
 import sqlite3
 
-import replay_post as replay
-
 ROOT = Path(__file__).resolve().parents[1]
 TYPES = dict(zip(['シングル', 'BOX', '定額', 'PSA・鑑定品', '未分類'],
                  ['single', 'box', 'fixed', 'psa', 'other']))
@@ -47,7 +45,9 @@ def select(rows, blocked=(), *, before=None):
     for file, key in [('data.json', 'status_id'), ('manual_posts.json', 'statusId')]:
         snapshot = before if key == 'statusId' and before is not None else json.loads((ROOT/file).read_text())
         seen.update(str(x[key]) for x in snapshot)
-    data = replay.parse((ROOT/'assets'/replay.posters.AREA).read_text())[1]
+    # Same snapshot as replay_post.parse, without importing the image stack.
+    _, payload = (ROOT/'assets/cardradar-photo-osaka-nihonbashi.js').read_text().split('const data=')
+    data, _ = json.JSONDecoder().raw_decode(payload)
     seen.update(k.rsplit('_', 1)[1] for k in data['media'])
     result = {}
     for row in rows:
@@ -157,6 +157,7 @@ def normalize(batch, response, grants, saved, state, ledger, *, receive=None, me
         if not ((allowed or (measurement and receive is not None)) and grant.get('author_id') == u['id']
                 and 0 < len(keys) <= 4 and len(set(keys)) == len(keys)):
             continue
+        import replay_post as replay
         verified = []
         if not (isinstance(p.get('text'), str) and isinstance(u.get('name'), str)):
             continue
