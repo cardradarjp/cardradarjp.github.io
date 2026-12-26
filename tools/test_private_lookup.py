@@ -116,6 +116,24 @@ class PrivateLookup(unittest.TestCase):
             self.invoke()
         self.assertEqual(self.calls,[self.host,self.host,'api.x.com',self.host,self.host,self.host])
 
+    def test_metadata_only(self):
+        import sys
+        self.assertNotIn('PIL', sys.modules)
+        self.ticket['shops'] = dict(kuro_tcg='kuro', cardshop_gotcha='gotcha', amtaf_shop='amtaf')
+        self.ticket['refresh'] = list(self.ticket['shops'])
+        for user, handle in zip(self.profiles, self.ticket['refresh'], strict=True):
+            user['username'] = handle.upper()
+        self.bootstrap()
+        self.ticket['registrations'][0].update(account='kuro_tcg',store='KURO',
+                                               url='https://x.com/kuro_tcg/status/'+SID)
+        with patch.dict(self.ticket, photos=True, photo_rights=True), \
+             patch.dict(self.env, PHOTOS='approve-12-96MiB'), self.assertRaisesRegex(SystemExit,'STOP'):
+            self.invoke()
+        self.assertFalse(self.calls)
+        self.invoke()
+        self.assertEqual(self.calls,[self.host,self.host,'api.x.com',self.host])
+        self.assertNotIn('PIL',sys.modules)
+
     def test_stop(self):
         self.bootstrap()
         self.fail = True

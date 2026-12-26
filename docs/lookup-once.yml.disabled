@@ -12,11 +12,6 @@ on:
         options: [stop, approve-one-lookup]
         default: stop
         required: true
-      photos:
-        type: choice
-        options: [skip, approve-12-96MiB]
-        default: skip
-        required: true
 permissions:
   contents: read
 concurrency:
@@ -30,6 +25,7 @@ jobs:
       github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' &&
       github.actor == 'cardradarjp' && github.triggering_actor == 'cardradarjp' &&
       github.run_attempt == '1' && github.sha == vars.LOOKUP_APPROVED_SHA &&
+      (inputs.stage == 'users' || inputs.stage == 'posts') &&
       inputs.measure == 'approve-one-lookup'
     environment: cardradar-r2
     runs-on: ubuntu-24.04
@@ -48,7 +44,7 @@ jobs:
           test "${RUNNER_DEBUG:-0}" != 1
           test "$(git rev-parse HEAD)" = "$APPROVED_SHA"
           git diff --quiet HEAD
-          python3 -I -B -c 'import PIL, sys; sys.exit(PIL.__version__ != "13.0.0")'
+          /usr/bin/python3.12 -I -S -B -c 'import sys; sys.path.insert(0,"tools"); import lookup_once, sign_lookup; sys.exit("PIL" in sys.modules)'
       - name: Prepare two conditional PUTs
         if: success() && runner.debug != '1'
         env:
@@ -56,13 +52,13 @@ jobs:
           R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
           R2_ENDPOINT: ${{ secrets.R2_ENDPOINT }}
           R2_BUCKET: ${{ secrets.R2_BUCKET }}
-        run: python3 -I -S -B tools/sign_lookup.py
+        run: /usr/bin/python3.12 -I -S -B tools/sign_lookup.py
       - name: Reserve, read once, store privately
         if: success() && runner.debug != '1'
         env:
           CARDRADAR_X_BEARER_TOKEN: ${{ secrets.CARDRADAR_X_BEARER_TOKEN }}
           MEASUREMENT_TICKET: ${{ secrets.MEASUREMENT_TICKET }}
-          PHOTOS: ${{ inputs.photos }}
-        run: python3 -I -B -c 'import sys; sys.path.insert(0,"tools"); import lookup_once; lookup_once.main()'
+          PHOTOS: skip
+        run: /usr/bin/python3.12 -I -S -B -c 'import sys; sys.path.insert(0,"tools"); import lookup_once; lookup_once.main()'
       - if: always()
         run: rm -f -- "$RUNNER_TEMP/lookup-puts.json"

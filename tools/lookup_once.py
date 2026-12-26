@@ -1,5 +1,6 @@
 """One private measurement. Locked until a separately reviewed activation."""
 from datetime import datetime, timezone
+from hashlib import sha256
 from http.client import HTTPSConnection
 from io import BytesIO
 import json
@@ -11,7 +12,7 @@ from urllib.parse import parse_qs, urlencode, urlsplit
 from zipfile import ZipFile
 
 from sign_lookup import PREFIX, paths
-from selected_lookup import directory, Ledger, LIMIT, ROOT, lookup_plan, normalize, replay, require, select
+from selected_lookup import directory, Ledger, LIMIT, ROOT, lookup_plan, normalize, require, select
 
 # No runtime flag can unlock this revision. Bind to one approved ticket and bucket.
 APPROVED = None
@@ -19,7 +20,7 @@ OWNER = 'cardradarjp'
 
 
 def fingerprint(rows):
-    return replay.digest(json.dumps(rows, sort_keys=True).encode())
+    return sha256(json.dumps(rows, sort_keys=True).encode()).hexdigest()
 
 
 def text_fields(post):
@@ -113,6 +114,8 @@ def execute(ticket, env, work):
     registered = json.loads((ROOT/'manual_posts.json').read_text())
     require(ticket['registered_snapshot'] == fingerprint(registered))
     # Only an explicitly approved trailing append may already be registered.
+    # #196 is metadata only, even with a separately prepared photo ticket.
+    require(ticket['photos'] is False and env.get('PHOTOS','skip') == 'skip')
     stage = ticket['stage']
     require(env['STAGE'] == stage)
     names = paths(stage, ticket['run'], ticket['source'])
@@ -152,7 +155,6 @@ def execute(ticket, env, work):
         handles = ticket['refresh']
         require(isinstance(handles, list) and 1 <= len(handles) == len(set(handles)) <= 3)
         require(set(handles) <= cohort.keys() and (users or set(handles) == cohort.keys()))
-        require(ticket['photos'] is False and env.get('PHOTOS','skip') == 'skip')
         budget(18*len(handles))
         put('RESERVE_PUT', json.dumps(dict(ticket=APPROVED, attempts=1, sha=env['GITHUB_SHA'],
             run=env['GITHUB_RUN_ID'], tenths_yen=18*len(handles))).encode())
@@ -230,7 +232,7 @@ def execute(ticket, env, work):
                 require(len(evidence) < 12)
                 data = exchange('GET', 'pbs.twimg.com', '/media/'+name, {}, None, LIMIT, 'image/jpeg')
                 path.write_bytes(data)
-            digest = replay.digest(path.read_bytes())
+            digest = sha256(path.read_bytes()).hexdigest()
             key = photo['media_key']
             evidence[key] = dict(sha256=digest, url=photo['url'], bytes=path.stat().st_size)
             for grant in grants.values():
