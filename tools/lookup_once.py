@@ -15,7 +15,7 @@ from http.client import HTTPException
 from urllib.parse import parse_qs, urlencode, urlsplit
 from zipfile import ZipFile
 
-from sign_lookup import PREFIX, paths, scope, GENERATION, LIMIT_TENTHS, approved_mode
+from sign_lookup import PREFIX, paths, scope, GENERATION, LIMIT_TENTHS, approved_mode, allowances
 from selected_lookup import directory, Ledger, LIMIT, ROOT, lookup_plan, normalize, require, select
 
 APPROVED = None  # legacy ticket path stays locked
@@ -79,7 +79,7 @@ def decode_lookup(raw, expected):
     return response
 
 
-def exchange(method, host, path, headers, body, limit, mime=None):
+def exchange(method, host, path, headers, body, limit, mime=None, *, slot_probe=False):
     # No redirect handling, environment proxy, cookies, shared session or retries.
     conn = HTTPSConnection(host, timeout=20)
     try:
@@ -90,6 +90,9 @@ def exchange(method, host, path, headers, body, limit, mime=None):
             print(f'HTTP_{res.status}', flush=True)
             if host == 'api.x.com':
                 print('X_REQUEST_ID_PRESENT' if res.getheader('x-request-id') else 'X_REQUEST_ID_ABSENT', flush=True)
+            if slot_probe and method == 'GET' and res.status == 404:
+                # Absence never authorizes spending. Only a fresh conditional PUT can.
+                return None
             require(res.status == 200)
             print('HEADERS', flush=True)
             require(not res.getheader('Content-Encoding'))
@@ -188,7 +191,7 @@ def prepare(env, handoff):
     if replay:
         require(selected is None and 'CARDRADAR_X_BEARER_TOKEN' not in env)
     ids = [] if replay else [r['statusId'] for r in selected['registrations']]
-    names = scope(replay, ids)
+    names = scope(replay, ids, handoff['month'])
     urls = handoff['targets']
     require(urls.keys() == names.keys())
     targets = {k:signed(urls[k],v,deadline.timestamp(),handoff['host'],handoff['bucket'],
@@ -215,6 +218,25 @@ def prepare(env, handoff):
                   registered_snapshot=plan['registered_snapshot'],
                   posts_remaining_tenths_yen=27, users_remaining_tenths_yen=54)
     return ticket, targets, replay, saved, fingerprint(plan), deadline
+
+
+def reserve_month(month, host, targets, reservation, put):
+    require(month == datetime.now(timezone.utc).strftime('%Y%m'))
+    require(len(reservation['ids']) == 3 and reservation['tenths_yen'] == LIMIT_TENTHS)
+    for i in range(allowances()):
+        done = targets.get(f'DONE{i}_GET')
+        if done:
+            marker = exchange('GET', host, done, {}, None, 4096, slot_probe=True)
+            if marker is not None:
+                record = json.loads(marker)
+                require(record['month'] == month and record['slot'] == i and record['verified'] is True)
+                continue
+        item = dict(month=month, slot=i, generation=GENERATION, posts=3, users=3,
+                    tenths_yen=LIMIT_TENTHS, reservation=fingerprint(reservation))
+        # A pending/unknown slot gives 412. Never skip ahead, refund or retry.
+        put(f'SLOT{i}_PUT', json.dumps(item).encode())
+        return item
+    raise ValueError()
 
 
 def held_body(raw, reservation, acquired):
@@ -391,8 +413,11 @@ def execute(ticket, env, work, handoff=None):
             if handoff is not None:
                 for i in range(len(batch)):
                     put(f'CLAIM{i}_PUT', fingerprint(reservation).encode())
+                slot = reserve_month(handoff['month'], host, targets, reservation, put)
             plan = lookup_plan(batch, combined=combined)
             check_time()
+            if handoff is not None:
+                require(slot['month'] == datetime.now(timezone.utc).strftime('%Y%m'))
             print('X_REQUEST_START', flush=True)
             raw = exchange('GET', 'api.x.com', plan['path']+'?'+urlencode(plan['params']),
                            {'Authorization':'Bearer '+token}, None, 2*1024**2, 'application/json')
@@ -467,6 +492,9 @@ def execute(ticket, env, work, handoff=None):
                                  ensure_ascii=False).encode()
             require(len(payload) <= 65536)  # Must fit the existing cache reader.
             put('RESULT_PUT', payload)
+            if handoff is not None and not replay:
+                slot.update(verified=True, result=sha256(payload).hexdigest())
+                put(f"DONE{slot['slot']}_PUT", json.dumps(slot).encode())
             print('LOCAL_COMMIT', flush=True)
             ledger.finish(True)
             return

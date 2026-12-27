@@ -56,13 +56,38 @@ def presign(env, key, name):
     return endpoint+path+'?'+query+'&X-Amz-Signature='+signature(secret, stamp, 'auto', canonical)
 
 
-def scope(replay, ids):
+# Immutable UTC month slots. Only the first batch may be authorized here.
+# Each slot covers exactly three Posts and three expanded Users.
+MONTH_TENTHS, MONTH_POSTS, MONTH_USERS = 81, 3, 3
+PHOTO_MODES = ('approve-3-and-private-photos', 'approve-photos-no-x')
+
+
+def allowances():
+    return min(MONTH_TENTHS // LIMIT_TENTHS, MONTH_POSTS // 3, MONTH_USERS // 3)
+
+
+def photo_scope():
+    base = 'users/'+GENERATION+'/'
+    dest = 'private-preview/'+GENERATION+'/'
+    return dict(RESERVE_GET=base+'reservation.json', RESULT_GET=base+'users.json',
+                HOLD_GET='pending/'+GENERATION+'/response.json',
+                PHOTO_LOCK_PUT=dest+'reservation.json', PACKAGE_PUT=dest+'overlay.zip')
+
+
+def scope(replay, ids, month):
     root = 'users/'+GENERATION+'/'
     hold = 'pending/'+GENERATION+'/response.json'
     names = {'RESULT_PUT':root+'users.json'}
     if replay:
         names.update(RESERVE_GET=root+'reservation.json', HOLD_GET=hold)
     else:
+        require(allowances() > 0 and re.fullmatch('[0-9]{6}', month))
+        for i in range(allowances()):
+            prefix = 'budget/'+month+'/'+str(i)
+            names[f'SLOT{i}_PUT'] = prefix+'.json'
+            names[f'DONE{i}_PUT'] = prefix+'.done'
+            if i+1 < allowances():
+                names[f'DONE{i}_GET'] = prefix+'.done'
         names.update(RESERVE_PUT=root+'reservation.json', HOLD_PUT=hold)
         require(len(ids) == len(set(ids)) == 3)
         for i, sid in enumerate(sorted(ids)):
@@ -76,7 +101,7 @@ def approved_mode(env):
             and env['GITHUB_ACTOR'] == env['GITHUB_TRIGGERING_ACTOR'] == REPO.split('/')[0]
             and env['GITHUB_EVENT_NAME'] == 'workflow_dispatch' and env['GITHUB_RUN_ATTEMPT'] == '1'
             and env['GITHUB_SHA'] == env['APPROVED_SHA'] and env.get('RUNNER_DEBUG') != '1')
-    require(env['MODE'] in ('approve-selected-3-once', 'reprocess-no-x'))
+    require(env['MODE'] in ('approve-selected-3-once', 'reprocess-no-x', *PHOTO_MODES))
     replay = env['MODE'] == 'reprocess-no-x'
     if not replay:
         require(LIVE_UNTIL and datetime.now(timezone.utc) < datetime.fromisoformat(LIVE_UNTIL))
@@ -104,14 +129,18 @@ def main():
         env = os.environ
         replay = approved_mode(env)
         require('CARDRADAR_X_BEARER_TOKEN' not in env)
-        selected = None if replay else selection(env['SELECTION'])
-        ids = [] if replay else [r['statusId'] for r in selected['registrations']]
-        names = scope(replay, ids)
+        photo = env.get('PHOTO_STEP') == 'yes'
+        require(not photo or env['MODE'] in PHOTO_MODES)
+        require(photo or env['MODE'] != 'approve-photos-no-x')
+        selected = None if replay or photo else selection(env['SELECTION'])
+        ids = [] if replay or photo else [r['statusId'] for r in selected['registrations']]
+        month = datetime.now(timezone.utc).strftime('%Y%m')
+        names = photo_scope() if photo else scope(replay, ids, month)
         end = datetime.now(timezone.utc)+timedelta(minutes=10)
         if not replay:
             end = min(end, datetime.fromisoformat(LIVE_UNTIL))
         puts = dict(targets={k:presign(env,k,v) for k,v in names.items()},
-                    selection=selected, expires=end.isoformat(), sha=env['GITHUB_SHA'],
+                    month=month, selection=selected, expires=end.isoformat(), sha=env['GITHUB_SHA'],
                     host=urlsplit(env['R2_ENDPOINT']).netloc, bucket=env['R2_BUCKET'])
         path = Path(env['RUNNER_TEMP'])/'lookup-puts.json'
         with os.fdopen(os.open(path, os.O_CREAT | os.O_WRONLY | os.O_EXCL, 0o600), 'w') as out:
