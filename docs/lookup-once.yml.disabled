@@ -4,7 +4,7 @@ on:
     inputs:
       stage:
         type: choice
-        options: [stop, users, posts]
+        options: [stop, combined, users, posts]
         default: stop
         required: true
       measure:
@@ -25,7 +25,7 @@ jobs:
       github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' &&
       github.actor == 'cardradarjp' && github.triggering_actor == 'cardradarjp' &&
       github.run_attempt == '1' && github.sha == vars.LOOKUP_APPROVED_SHA &&
-      (inputs.stage == 'users' || inputs.stage == 'posts') &&
+      (inputs.stage == 'combined' || inputs.stage == 'users' || inputs.stage == 'posts') &&
       inputs.measure == 'approve-one-lookup'
     environment: cardradar-r2
     runs-on: ubuntu-24.04
