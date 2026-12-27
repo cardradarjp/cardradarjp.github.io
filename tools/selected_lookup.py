@@ -65,10 +65,14 @@ def select(rows, blocked=(), *, before=None):
     return result
 
 
-def lookup_plan(batch):
+def lookup_plan(batch, *, combined=False):
     """Inert descriptor only. No request or credential is constructed."""
     require(1 <= len(batch) <= 3)
-    return dict(method='GET', path='/2/tweets', params=dict(FIELDS, ids=','.join(batch)))
+    params = dict(FIELDS, ids=','.join(batch))
+    if combined:
+        params['expansions'] += ',author_id'
+        params['user.fields'] = 'id,username,name,profile_image_url,protected,withheld'
+    return dict(method='GET', path='/2/tweets', params=params)
 
 
 class Ledger:

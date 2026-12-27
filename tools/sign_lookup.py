@@ -18,6 +18,9 @@ PREFIX = '/cardradar/verified-lookup/'
 
 
 def paths(stage, run, source):
+    if stage == 'combined':
+        require(source is None)
+        stage = 'users'  # One reservation and one cache-compatible result.
     require(stage in ('users','posts') and re.fullmatch('[a-f0-9]{32}', run))
     out = {'RESERVE_PUT': stage+'/'+run+'/reservation.json',
            'RESULT_PUT': stage+'/'+run+('/users.json' if stage == 'users' else '/result.zip')}

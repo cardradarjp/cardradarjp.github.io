@@ -61,6 +61,8 @@ class PrivateLookup(unittest.TestCase):
                 self.assertEqual(headers,{})
                 return self.objects[key]
             self.assertEqual((method, headers), ('PUT', {'If-None-Match':'*'}))
+            if key.endswith('/users.json') and self.fail == 'store':
+                raise TimeoutError()
             if key in self.objects:
                 raise ValueError('412')
             self.objects[key] = body
@@ -72,6 +74,11 @@ class PrivateLookup(unittest.TestCase):
             self.assertEqual(params['usernames'],[','.join(self.ticket['refresh'])])
             return json.dumps(dict(data=self.profiles)).encode()
         self.assertTrue(path.startswith('/2/tweets?'))
+        if self.ticket['stage'] == 'combined':
+            self.assertIn('protected', params['user.fields'][0])
+            self.assertEqual(params['expansions'], ['attachments.media_keys,author_id'])
+            self.assertEqual(set(params['ids'][0].split(',')), {r['statusId'] for r in self.ticket['registrations']})
+            return json.dumps(dict(data=self.posts, includes=dict(users=self.profiles))).encode()
         self.assertNotIn('user.fields',params)
         self.assertEqual(params['expansions'],['attachments.media_keys'])
         self.assertIn('author_id',params['tweet.fields'][0])
@@ -101,6 +108,69 @@ class PrivateLookup(unittest.TestCase):
              patch.object(once,'APPROVED',once.fingerprint(self.ticket)):
             once.main()
         self.assertFalse(path.exists())
+
+    def combined(self):
+        shops = {h:once.directory()[h][0] for h in ('kuro_tcg','cardshop_gotcha','amtaf_shop')}
+        self.ticket.update(stage='combined', authors={}, shops=shops, registrations=[],
+                           posts_remaining_tenths_yen=27)
+        self.posts = []
+        self.profiles = [dict(id=str(i),username=h,name='offline',
+            profile_image_url='https://pbs.twimg.com/mock', protected=False)
+            for i,h in enumerate(shops,1)]
+        for i, handle in enumerate(shops):
+            sid = str(int(SID)+i)
+            self.ticket['registrations'].append(dict(statusId=sid, account=handle, store='その他',
+                category='未分類', url=f'https://x.com/{handle}/status/{sid}'))
+            self.posts.append(dict(id=sid, author_id=str(i+1), text='offline',
+                edit_history_tweet_ids=[sid], created_at='2020-01-01T00:00:00Z'))
+
+    def test_combined_then_post(self):
+        self.combined()
+        self.profiles.reverse()
+        self.bootstrap()
+        cache = json.loads(self.objects[self.key])
+        self.assertEqual(len(self.objects), 2)
+        self.assertEqual(cache['receipt']['reservation']['tenths_yen'], 81)
+        self.assertEqual(len(cache['receipt']['records']), 3)
+        for row in cache['receipt']['records']:
+            self.assertEqual(row['verified_user'], cache['users'][row['account']])
+        self.ticket.update(authors={SID:'1'}, registrations=self.ticket['registrations'][:1])
+        self.invoke()
+        self.assertEqual(self.calls, [self.host,self.host,'api.x.com',self.host])
+
+    def test_combined_stop(self):
+        self.combined()
+        for change in [dict(posts_remaining_tenths_yen=26),dict(users_remaining_tenths_yen=53),
+                       dict(expires='2020-01-01T00:00:00Z'), dict(photos=True)]:
+            with patch.dict(self.ticket, change), self.assertRaises(SystemExit):
+                self.invoke()
+        self.assertFalse(self.calls)
+        for fault in ('author','missing','duplicate','extra','protected','edit','known','store'):
+            self.calls.clear()
+            self.objects.clear()
+            self.combined()
+            self.fail = fault
+            if fault == 'author':
+                self.posts[0]['author_id'] = '2'
+            elif fault == 'missing':
+                self.profiles.pop()
+            elif fault == 'duplicate':
+                self.profiles[1]['id'] = '1'
+            elif fault == 'extra':
+                self.profiles.append(self.profiles[0])
+            elif fault == 'protected':
+                self.profiles[0]['protected'] = True
+            elif fault == 'edit':
+                self.posts[0]['edit_history_tweet_ids'].append('2')
+            elif fault == 'known':
+                self.ticket['authors'] = {SID:'9'}
+            with self.assertRaises(SystemExit):
+                self.invoke()
+            self.assertEqual(len(self.objects), 1)
+            self.assertTrue(next(iter(self.objects)).endswith('/reservation.json'))
+            with self.assertRaises(SystemExit):
+                self.invoke()
+            self.assertEqual(self.calls.count('api.x.com'), 1)
 
     def test_receipt_and_duplicate(self):
         self.bootstrap()
