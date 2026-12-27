@@ -1,0 +1,63 @@
+name: Private lookup once
+on:
+  workflow_dispatch:
+    inputs:
+      stage:
+        type: choice
+        options: [stop, combined, users, posts]
+        default: stop
+        required: true
+      measure:
+        type: choice
+        options: [stop, approve-one-lookup]
+        default: stop
+        required: true
+permissions:
+  contents: read
+concurrency:
+  group: first-private-lookup
+  cancel-in-progress: false
+jobs:
+  once:
+    if: >-
+      github.repository == 'cardradarjp/cardradarjp.github.io' &&
+      github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' &&
+      github.actor == 'cardradarjp' && github.triggering_actor == 'cardradarjp' &&
+      github.run_attempt == '1' && github.sha == vars.LOOKUP_APPROVED_SHA &&
+      (inputs.stage == 'combined' || inputs.stage == 'users' || inputs.stage == 'posts') &&
+      inputs.measure == 'approve-one-lookup'
+    environment: cardradar-r2
+    runs-on: ubuntu-24.04
+    timeout-minutes: 9
+    env:
+      APPROVED_SHA: ${{ vars.LOOKUP_APPROVED_SHA }}
+      STAGE: ${{ inputs.stage }}
+      MEASURE: ${{ inputs.measure }}
+    steps:
+      - uses: actions/checkout@b4ffde65f46336ab88eb53be808477a3936bae11
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Verify approved checkout and runtime before secrets
+        run: |
+          test "${RUNNER_DEBUG:-0}" != 1
+          test "$(git rev-parse HEAD)" = "$APPROVED_SHA"
+          git diff --quiet HEAD
+          /usr/bin/python3.12 -I -S -B -c 'import sys; sys.path.insert(0,"tools"); import lookup_once, sign_lookup; sys.exit("PIL" in sys.modules)'
+      - name: Prepare two conditional PUTs
+        if: success() && runner.debug != '1'
+        env:
+          R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          R2_ENDPOINT: ${{ secrets.R2_ENDPOINT }}
+          R2_BUCKET: ${{ secrets.R2_BUCKET }}
+        run: /usr/bin/python3.12 -I -S -B tools/sign_lookup.py
+      - name: Reserve, read once, store privately
+        if: success() && runner.debug != '1'
+        env:
+          CARDRADAR_X_BEARER_TOKEN: ${{ secrets.CARDRADAR_X_BEARER_TOKEN }}
+          MEASUREMENT_TICKET: ${{ secrets.MEASUREMENT_TICKET }}
+          PHOTOS: skip
+        run: /usr/bin/python3.12 -I -S -B -c 'import sys; sys.path.insert(0,"tools"); import lookup_once; lookup_once.main()'
+      - if: always()
+        run: rm -f -- "$RUNNER_TEMP/lookup-puts.json"
