@@ -70,6 +70,9 @@ def lookup_plan(batch, *, combined=False):
     require(1 <= len(batch) <= 3)
     params = dict(FIELDS, ids=','.join(batch))
     if combined:
+        # Combined GET /2/tweets OpenAPI 2.175: author_id is an expansion.
+        del params['tweet.fields']
+        params['post.fields'] = 'id,text,created_at,attachments,entities,note_post,withheld'
         params['expansions'] += ',author_id'
         params['user.fields'] = 'id,username,name,profile_image_url,protected,withheld'
     return dict(method='GET', path='/2/tweets', params=params)

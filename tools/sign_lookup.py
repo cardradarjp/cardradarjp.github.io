@@ -11,7 +11,7 @@ import re
 from urllib.parse import quote, urlencode, urlsplit
 
 ENABLED = True
-SCOPE = ('combined','61fd3d3774d0cf4816456aa562419c85',None)  # reviewed (stage, run, source)
+SCOPE = ('combined','84d554fdb56c47868154850e7a8f6925',None)  # reviewed (stage, run, source)
 
 
 PREFIX = '/cardradar/verified-lookup/'
