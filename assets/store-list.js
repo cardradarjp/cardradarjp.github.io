@@ -20,55 +20,8 @@
   const fold = text => text.normalize('NFKC').toLowerCase()
     .replace(/[ァ-ヶ]/g,c=>String.fromCharCode(c.charCodeAt(0)-96))
     .replace(/[\s@・!_-]/g,'');
-  const labels = ['すべて','受付中','受付終了','不明','受付前'];
-  const weekdays = ['sun','mon','tue','wed','thu','fri','sat'];
-  function status(info, jst, normal) {
-    const iso = jst.toISOString();
-    const day = info.days?.[iso.slice(0,10)];
-    let windows;
-    if (normal) {
-      const wd = weekdays[jst.getUTCDay()];
-      windows = info.schedule?.filter(r=>r.tz==='Asia/Tokyo' &&
-        (r.days.includes(wd) || r.days.includes('daily'))).map(r=>[r.start,r.end]);
-      if (!windows?.length || !info.buyback_hours_text?.source) return 3;
-    } else {
-      if (!day?.source || !day.checked || !day.type || day.confirmed!==true ||
-          !['平日','土曜','日曜','祝日','特別'].includes(day.kind)) return 3;
-      windows=day.windows;
-    }
-    if (!Array.isArray(windows)) return 3;
-    const now = iso.slice(11,16);
-    let open = false, later = false;
-    for (const pair of windows) {
-      if (!Array.isArray(pair) || pair.length !== 2) return 3;
-      const [from,to] = pair;
-      const clock = /^(?:[01]\d|2[0-3]):[0-5]\d$/;
-      if (!clock.test(from) || !(clock.test(to) || to==='24:00') || from>=to) return 3;
-      if (from<=now && now<to) open = true;
-      if (now<from) later = true;
-    }
-    return open ? 1 : later ? 4 : 2;
-  }
-  const controls = node('div','sl-controls');
-  const mode = node('label','sl-mode');
-  const normal = node('input','');
-  normal.type='checkbox';
-  const modeText=node('span','');
-  mode.append(normal,modeText);
-  const warning = node('p','sl-note','日本時間。祝日・年末年始・臨時変更が未確認の日は受付不明です。★はこの端末に保存します。');
-  const options = node('div','sl-options');
-  options.setAttribute('role','group');
-  options.setAttribute('aria-label','買取受付状況');
-  let filter = 0;
-  labels.forEach((label,i)=>{
-    const button = node('button','',label);
-    button.type='button';
-    button.onclick=()=>{filter=i; refresh();};
-    options.append(button);
-  });
-  normal.onchange=refresh;
-  controls.append(options,mode,warning);
-  panel.before(controls);
+  const warning = node('p','sl-note','★ はこの端末に保存され、お気に入りの店舗が先頭に並びます。');
+  panel.before(warning);
   let favorites = new Set();
   try {
     const saved = JSON.parse(localStorage.getItem(key));
@@ -84,7 +37,6 @@
     const row = node('article','sl-row');
     const star = node('button','sl-star');
     star.type='button';
-    const state = node('span','sl-state');
     const head = node('div','sl-head');
     const details = node('details','sl-info');
     const summary = node('summary','','店舗情報');
@@ -102,14 +54,13 @@
       field(label,item?.value);
       if(item?.source) sources.set(item.source,item.checked);
     }
-    const today = field('本日の受付');
     if (!sources.size) field('確認日・根拠');
     for(const [url,date] of sources) field('確認日・根拠',link(date+' 公式情報',url));
     field('投稿',meta.textContent);
     field('取扱種別',card.querySelectorAll('.store-panel-meta')[1]?.textContent);
     details.append(summary,fields);
     const line = node('div','sl-line');
-    line.append(state,link('公式X','https://x.com/'+handle));
+    line.append(link('公式X','https://x.com/'+handle));
     if (info.address) line.append(link('地図','https://www.google.com/maps/search/?api=1&query='+encodeURIComponent(info.address.value)));
     card.replaceChildren(card.querySelector('.store-panel-name'),node('span','store-panel-meta sl-latest',latest));
     card.setAttribute('aria-label',name+' 店舗詳細 '+latest);
@@ -124,16 +75,39 @@
       star.focus({preventScroll:true});
       window.scrollBy({top:star.getBoundingClientRect().top-y,behavior:'instant'});
     };
-    return {card,row,slug,name,star,state,today,info,chain,brand:brand||slug,
+    return {card,row,slug,name,star,chain,brand:brand||slug,
       search:fold([name,chain,handle,brand,card.dataset.search].join(' '))};
   });
   const groups = new Map();
   const collapsed = new Set();
   const chains = new Set(rows.filter(r=>rows.some(s=>s!==r && s.brand===r.brand)).map(r=>r.brand));
+  // English aliases are limited to kana used in saved shop posts.
+  const kana = new Map([
+    ['girafull','じらふる'], ['lotus','ろーたす'], ['poem','ぽえむ'],
+    ['買取','かいとり'], ['鑑定屋','かんていや'], ['晴れる屋','はれるや'],
+    ['竜星の嵐','りゅうせいのあらし'], ['大阪','おおさか'], ['難波','なんば'],
+    ['日本橋','にっぽんばし'], ['販売','はんばい'], ['本店','ほんてん']
+  ]);
+  const collator = new Intl.Collator('ja', {numeric:true});
+  function orderKey(name) {
+    let text = fold(name);
+    for (const [label,reading] of kana) text=text.replaceAll(label,reading);
+    return (/^[ぁ-ゖ]/.test(text)?'0':'1')+text;
+  }
+  for (const r of rows) {
+    r.nameKey=orderKey(r.name);
+    r.groupKey=chains.has(r.brand)?orderKey(r.chain):r.nameKey;
+  }
+  function compare(a,b) {
+    const favA=favorites.has(a.slug), favB=favorites.has(b.slug);
+    return Number(favB)-Number(favA) ||
+      (!favA && collator.compare(a.groupKey,b.groupKey)) ||
+      collator.compare(a.nameKey,b.nameKey) || collator.compare(a.slug,b.slug);
+  }
   function arrange() {
     panel.replaceChildren();
     groups.clear();
-    for(const r of [...rows].sort((a,b)=>Number(favorites.has(b.slug))-Number(favorites.has(a.slug)))) {
+    for(const r of [...rows].sort(compare)) {
       const fav = favorites.has(r.slug);
       r.star.textContent=fav?'★':'☆';
       r.star.setAttribute('aria-pressed',String(fav));
@@ -153,18 +127,9 @@
   }
   let lastSearch='';
   window.crStoreFilter = search=>{
-    const time=new Date(Date.now()+9*3600000);
-    modeText.textContent='通常予定で絞り込む（'+'日月火水木金土'[time.getUTCDay()]+'曜 '+time.toISOString().slice(11,16)+'）';
     const term=fold(search);
     for (const r of rows) {
-      const actual=status(r.info,time,false);
-      const index=normal.checked?status(r.info,time,true):actual;
-      const day=r.info.days?.[time.toISOString().slice(0,10)];
-      r.state.textContent=index===3?'受付不明':(normal.checked?'通常：':'')+labels[index];
-      r.state.dataset.open=String(index===1);
-      r.today.textContent=actual===3?'不明':day.kind+'・'+day.type+' '+(day.windows.map(w=>w.join('〜')).join(' / ')||'受付なし');
-      if (actual!==3 && /^https:\/\//.test(day.source)) r.today.append(link(day.checked+' 公式情報',day.source));
-      const hide=!matchesItem(r.card,'') || !r.search.includes(term) || !!filter && filter!==index;
+      const hide=!matchesItem(r.card,'') || !r.search.includes(term);
       r.card.classList.toggle('hidden',hide);
       r.row.hidden=hide;
     }
@@ -173,7 +138,6 @@
       if(term && term!==lastSearch) group.open=true;
     }
     lastSearch=term;
-    Array.from(options.children).forEach((b,i)=>b.setAttribute('aria-pressed',String(i===filter)));
     for(const input of document.querySelectorAll('.search-input')) {
       input.dataset.original ||= input.placeholder;
       input.placeholder=currentView==='list'?'店名・@名・系列で検索':input.dataset.original;
@@ -184,6 +148,4 @@
     updateResultCount();
   }
   arrange();
-  setInterval(()=>{if(currentView==='list') refresh();},30000);
-  document.addEventListener('visibilitychange',()=>{if(!document.hidden && currentView==='list') refresh();});
 })();

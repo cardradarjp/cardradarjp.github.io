@@ -3739,7 +3739,7 @@ document.addEventListener("DOMContentLoaded", () => {{
 }});
 </script>
 """
-    content += '<link rel="stylesheet" href="assets/store-list.css?v=199">\n<script src="assets/store-info.js?v=199"></script>\n<script src="assets/store-list.js?v=199"></script>\n'
+    content += '<link rel="stylesheet" href="assets/store-list.css?v=199-2">\n<script src="assets/store-info.js?v=199"></script>\n<script src="assets/store-list.js?v=199-2"></script>\n'
     content += '\n<script src="assets/manual-posts-integration.js?v=20261224-151"></script>'
     return html_shell("CardRadar｜大阪日本橋のポケカ買取タイムライン", content,
                       after_theme='<link rel="stylesheet" href="assets/manual-posts-fallback-fix.css?v=20260722-2">\n')
