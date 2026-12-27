@@ -8,6 +8,9 @@ import os
 from pathlib import Path
 import re
 import tempfile
+import socket
+import ssl
+from http.client import HTTPException
 from urllib.parse import parse_qs, urlencode, urlsplit
 from zipfile import ZipFile
 
@@ -15,7 +18,7 @@ from sign_lookup import PREFIX, paths
 from selected_lookup import directory, Ledger, LIMIT, ROOT, lookup_plan, normalize, require, select
 
 # No runtime flag can unlock this revision. Bind to one approved ticket and bucket.
-APPROVED = 'ab0f6127accc0f4d40bf1a6f1a468ea0979fe9bd68f81896c00be6f348135683'
+APPROVED = 'c1de89fdafe18c2e68caa5b6c13ee9b6f42aa6f118b8781a0e1b42c7cd5507c2'
 OWNER = 'cardradarjp'
 
 
@@ -40,17 +43,59 @@ def text_fields(post):
     return fields
 
 
+def failure_code(error):
+    # Never interpolate exception text, response content, headers or request values.
+    for kind, code in ((socket.gaierror, 'DNS'), (ssl.SSLError, 'TLS'),
+                       (TimeoutError, 'TIMEOUT'), (ConnectionError, 'CONNECTION'),
+                       (HTTPException, 'PROTOCOL'), (json.JSONDecodeError, 'JSON'),
+                       (UnicodeError, 'ENCODING'), (KeyError, 'MISSING_OR_UNKNOWN'),
+                       ((TypeError, AttributeError, IndexError), 'SCHEMA'),
+                       (ValueError, 'VALIDATION'), (OSError, 'IO')):
+        if isinstance(error, kind):
+            return code
+    return 'UNKNOWN'
+
+
+def decode_lookup(raw, expected):
+    print('X_JSON', flush=True)
+    response = json.loads(raw)
+    includes = response.get('includes', {})
+    posts, errors = response.get('data', []), response.get('errors', [])
+    profiles, media = includes.get('users', []), includes.get('media', [])
+    require(all(isinstance(v, list) for v in (posts, errors, profiles, media)))
+    print(f'X_COUNTS expected={expected} posts={len(posts)} missing={max(0,expected-len(posts))} '
+          f'users={len(profiles)} media={len(media)} errors={len(errors)}', flush=True)
+    if errors:
+        print('X_PARTIAL' if posts else 'X_ERRORS', flush=True)
+        raise ValueError()
+    require(len(posts) == expected)
+    print('POST_FIELDS', flush=True)
+    for post in posts:
+        for current, legacy in [('edit_history_post_ids', 'edit_history_tweet_ids'),
+                                ('note_post', 'note_tweet')]:
+            if current in post:
+                require(post.setdefault(legacy, post[current]) == post[current])
+        require(post['edit_history_tweet_ids'] == [post['id']] and 'withheld' not in post)
+    return response
+
+
 def exchange(method, host, path, headers, body, limit, mime=None):
     # No redirect handling, environment proxy, cookies, shared session or retries.
     conn = HTTPSConnection(host, timeout=20)
     try:
         conn.request(method, path, body=body, headers=headers)
+        print('WAIT_RESPONSE', flush=True)
         with conn.getresponse() as res:
-            require(res.status == 200 and not res.getheader('Content-Encoding'))
+            require(type(res.status) is int and 100 <= res.status <= 599)
+            print(f'HTTP_{res.status}', flush=True)
+            require(res.status == 200)
+            print('HEADERS', flush=True)
+            require(not res.getheader('Content-Encoding'))
             if mime:
-                require(res.getheader('Content-Type', '').split(';')[0].lower() == mime)
+                require(res.getheader('Content-Type', '').split(';')[0].strip().lower() == mime)
             size = res.getheader('Content-Length')
             require(size is None or 0 <= int(size) <= limit)
+            print('READ', flush=True)
             data = res.read(limit+1 if size is None else int(size))
             require(len(data) <= limit and (size is None or len(data) == int(size)))
             return data
@@ -109,7 +154,9 @@ def execute(ticket, env, work):
     deadline = datetime.fromisoformat(ticket['expires'])
     require(deadline.tzinfo and 0 < (deadline-datetime.now(timezone.utc)).total_seconds() <= 840)
     def check_time():
-        require(datetime.now(timezone.utc) < deadline)
+        if datetime.now(timezone.utc) >= deadline:
+            print('EXPIRED', flush=True)
+            raise ValueError()
 
     registered = json.loads((ROOT/'manual_posts.json').read_text())
     require(ticket['registered_snapshot'] == fingerprint(registered))
@@ -133,8 +180,10 @@ def execute(ticket, env, work):
         require(shops[handle][0] == slug and shops[handle][2] != 'dragonstar')
 
     def put(key, payload):
+        print(key, flush=True)
         check_time()
         exchange('PUT', host, targets[key], {'If-None-Match':'*'}, payload, 0)
+        print(key + '_CONFIRMED', flush=True)
 
     def budget(cost, account=stage):
         amount = ticket[account+'_remaining_tenths_yen']
@@ -222,22 +271,25 @@ def execute(ticket, env, work):
         put('RESERVE_PUT', json.dumps(reservation).encode())
         plan = lookup_plan(batch, combined=combined)
         check_time()
+        print('X_REQUEST_START', flush=True)
         raw = exchange('GET', 'api.x.com', plan['path']+'?'+urlencode(plan['params']),
                        {'Authorization':'Bearer '+token}, None, 2*1024**2, 'application/json')
-        response = json.loads(raw)
-        require(response.get('errors', []) == [] and len(response['data']) == len(batch))
+        response = decode_lookup(raw, len(batch))
         grants = {}
         require('next_token' not in response.get('meta', {}))
         includes = response.get('includes', {})
         if combined:
             require(includes.keys() <= {'users','media'})
+            print('USER_PROFILES', flush=True)
             verify_profiles(includes['users'], cohort)
             selected = users
+            print('KNOWN_IDS', flush=True)
             for sid, row in batch.items():
                 uid = users[row['account']]['id']
                 require(authors.setdefault(sid, uid) == uid)
         else:
             require('users' not in includes)
+        print('POST_AUTHOR', flush=True)
         for post in response['data']:
             sid = post['id']
             require(post['author_id'] == authors[sid] and 'withheld' not in post
@@ -265,21 +317,25 @@ def execute(ticket, env, work):
             return path
 
         state = dict(images={}, cache={})
+        print('RESOURCE_MATCH', flush=True)
         rows, files = normalize(batch, response, grants, work, state, ledger,
                                 receive=receive, measurement=True, verified_users=selected.values())
         require(len(rows) == len(batch))
         if photos:
             require(all(len(r['photos']) == len(grants[r['id']]['media']) for r in rows))
+        print('TEXT', flush=True)
         for row in rows:
             row['author_id'] = authors[row['id']]
             row['verified_user'] = selected[row['account']]
             row['text_fields'] = text_fields(next(p for p in response['data'] if p['id'] == row['id']))
         result = dict(reservation=reservation, records=rows, evidence=evidence, layouts=state)
         if combined:
+            print('RESULT_SIZE', flush=True)
             payload = json.dumps(dict(run=ticket['run'], users=users, receipt=result),
                                  ensure_ascii=False).encode()
             require(len(payload) <= 65536)  # Must fit the existing cache reader.
             put('RESULT_PUT', payload)
+            print('LOCAL_COMMIT', flush=True)
             ledger.finish(True)
             return
         buf = BytesIO()
@@ -307,8 +363,8 @@ def main():
         require(set(puts) == paths(ticket['stage'],ticket['run'],ticket['source']).keys())
         with tempfile.TemporaryDirectory() as tmp:
             execute(ticket, dict(os.environ, **puts), Path(tmp))
-    except Exception:
-        raise SystemExit('STOP. Verify reservation and billing. Do not retry.') from None
+    except Exception as error:
+        raise SystemExit(f'STOP {failure_code(error)}. Verify reservation and billing. Do not retry.') from None
     print('Private receipt stored. Reconcile billing. Do not retry.')
 
 
