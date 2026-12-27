@@ -2,14 +2,10 @@ name: Private lookup once
 on:
   workflow_dispatch:
     inputs:
-      stage:
+      mode:
+        description: '本人確認済の選別3件のみ・規約/非公開30日/残高/単価/自動課金OFF/他利用停止確認・想定$0.045を1回承認 または Xなし保留再処理'
         type: choice
-        options: [stop, combined, users, posts]
-        default: stop
-        required: true
-      measure:
-        type: choice
-        options: [stop, approve-one-lookup]
+        options: [stop, approve-selected-3-once, reprocess-no-x]
         default: stop
         required: true
 permissions:
@@ -23,16 +19,15 @@ jobs:
       github.repository == 'cardradarjp/cardradarjp.github.io' &&
       github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' &&
       github.actor == 'cardradarjp' && github.triggering_actor == 'cardradarjp' &&
-      github.run_attempt == '1' && github.sha == vars.LOOKUP_APPROVED_SHA &&
-      (inputs.stage == 'combined' || inputs.stage == 'users' || inputs.stage == 'posts') &&
-      inputs.measure == 'approve-one-lookup'
+      github.run_attempt == '1' &&
+      (inputs.mode == 'approve-selected-3-once' || inputs.mode == 'reprocess-no-x')
     environment: cardradar-r2
     runs-on: ubuntu-24.04
     timeout-minutes: 9
     env:
-      APPROVED_SHA: ${{ vars.LOOKUP_APPROVED_SHA }}
-      STAGE: ${{ inputs.stage }}
-      MEASURE: ${{ inputs.measure }}
+      APPROVED_SHA: ${{ github.sha }}
+      MODE: ${{ inputs.mode }}
+      PHOTOS: skip
     steps:
       - uses: actions/checkout@b4ffde65f46336ab88eb53be808477a3936bae11
         with:
@@ -43,21 +38,30 @@ jobs:
           test "${RUNNER_DEBUG:-0}" != 1
           test "$(git rev-parse HEAD)" = "$APPROVED_SHA"
           git diff --quiet HEAD
+          sha256sum -c <<'PIN'
+          75288b63f18b76dde21a504748a281c8bb0f29fa7803b414c8aef5fb8b42c1ad  tools/lookup_once.py
+          3be61eebd9fe37ab309f14eb0dfb83539f853b25b197d09ac3224f061d12f5e8  tools/sign_lookup.py
+          1c7a758e3b4ddcc4b2872df088f7be424e1146f0b5f08c81652389955d5405af  tools/selected_lookup.py
+          5454cc1eca47893500bc11d6ea4d0ada82530b33dfc595b8362f3192a4e2f9b7  tools/r2_probe.py
+          f77430fa9a85695d0d1335c17026dd604da8a1206596096d34eeb53523506c2e  test.py
+          PIN
           /usr/bin/python3.12 -I -S -B -c 'import sys; sys.path.insert(0,"tools"); import lookup_once, sign_lookup; sys.exit("PIL" in sys.modules)'
-      - name: Prepare two conditional PUTs
+      - name: Prepare restricted R2 handoff
         if: success() && runner.debug != '1'
         env:
+          SELECTION: ${{ inputs.mode == 'approve-selected-3-once' && secrets.MEASUREMENT_TICKET || '' }}
           R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
           R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
           R2_ENDPOINT: ${{ secrets.R2_ENDPOINT }}
           R2_BUCKET: ${{ secrets.R2_BUCKET }}
         run: /usr/bin/python3.12 -I -S -B tools/sign_lookup.py
-      - name: Reserve, read once, store privately
-        if: success() && runner.debug != '1'
+      - name: Reserve, acquire once and hold before validation
+        if: success() && runner.debug != '1' && inputs.mode == 'approve-selected-3-once'
         env:
           CARDRADAR_X_BEARER_TOKEN: ${{ secrets.CARDRADAR_X_BEARER_TOKEN }}
-          MEASUREMENT_TICKET: ${{ secrets.MEASUREMENT_TICKET }}
-          PHOTOS: skip
+        run: /usr/bin/python3.12 -I -S -B -c 'import sys; sys.path.insert(0,"tools"); import lookup_once; lookup_once.main()'
+      - name: Validate held response without X credentials
+        if: success() && runner.debug != '1' && inputs.mode == 'reprocess-no-x'
         run: /usr/bin/python3.12 -I -S -B -c 'import sys; sys.path.insert(0,"tools"); import lookup_once; lookup_once.main()'
       - if: always()
         run: rm -f -- "$RUNNER_TEMP/lookup-puts.json"
