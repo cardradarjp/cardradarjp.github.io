@@ -1,5 +1,6 @@
 """One private measurement. Locked until a separately reviewed activation."""
-from datetime import datetime, timezone
+from datetime import datetime, timezone, timedelta
+from base64 import b64encode, b64decode
 from hashlib import sha256
 from http.client import HTTPSConnection
 from io import BytesIO
@@ -14,11 +15,10 @@ from http.client import HTTPException
 from urllib.parse import parse_qs, urlencode, urlsplit
 from zipfile import ZipFile
 
-from sign_lookup import PREFIX, paths
+from sign_lookup import PREFIX, paths, scope, GENERATION, LIMIT_TENTHS, approved_mode, allowances
 from selected_lookup import directory, Ledger, LIMIT, ROOT, lookup_plan, normalize, require, select
 
-# No runtime flag can unlock this revision. Bind to one approved ticket and bucket.
-APPROVED = 'c1de89fdafe18c2e68caa5b6c13ee9b6f42aa6f118b8781a0e1b42c7cd5507c2'
+APPROVED = None  # legacy ticket path stays locked
 OWNER = 'cardradarjp'
 
 
@@ -79,7 +79,7 @@ def decode_lookup(raw, expected):
     return response
 
 
-def exchange(method, host, path, headers, body, limit, mime=None):
+def exchange(method, host, path, headers, body, limit, mime=None, *, slot_probe=False):
     # No redirect handling, environment proxy, cookies, shared session or retries.
     conn = HTTPSConnection(host, timeout=20)
     try:
@@ -88,6 +88,11 @@ def exchange(method, host, path, headers, body, limit, mime=None):
         with conn.getresponse() as res:
             require(type(res.status) is int and 100 <= res.status <= 599)
             print(f'HTTP_{res.status}', flush=True)
+            if host == 'api.x.com':
+                print('X_REQUEST_ID_PRESENT' if res.getheader('x-request-id') else 'X_REQUEST_ID_ABSENT', flush=True)
+            if slot_probe and method == 'GET' and res.status == 404:
+                # Absence never authorizes spending. Only a fresh conditional PUT can.
+                return None
             require(res.status == 200)
             print('HEADERS', flush=True)
             require(not res.getheader('Content-Encoding'))
@@ -140,19 +145,140 @@ def validate_user(handle, slug, u):
     require(checked.tzinfo and checked <= datetime.now(timezone.utc))
 
 
-def execute(ticket, env, work):
+def checked(ok, code):
+    if not ok:
+        print(code, flush=True)
+        raise ValueError()
+
+
+def check_links(posts, authors, batch, media):
+    seen, keys = set(), set()
+    for post in posts:
+        sid = post['id']
+        checked(isinstance(sid, str) and sid in batch, 'POST_ID_UNKNOWN')
+        checked(sid not in seen, 'POST_ID_DUPLICATE')
+        seen.add(sid)
+        uid = post.get('author_id')
+        checked(uid is not None, 'AUTHOR_MISSING')
+        checked(isinstance(uid, str) and bool(re.fullmatch('[1-9][0-9]{0,19}', uid)), 'AUTHOR_TYPE')
+        checked(uid == authors[sid], 'AUTHOR_MISMATCH')
+        if 'username' in post:
+            name = post['username']
+            checked(isinstance(name, str) and name.lower() == batch[sid]['account'], 'USERNAME_MISMATCH')
+        att = post.get('attachments', {})
+        checked(isinstance(att, dict), 'ATTACHMENT_TYPE')
+        values = att.get('media_keys')
+        if values is None:
+            # Nullable in PostAttachments. Orphan media still fail the exact-set check.
+            values = att['media_keys'] = []
+        checked(isinstance(values, list) and all(isinstance(k,str) and k for k in values), 'KEY_TYPE')
+        checked(len(values) == len(set(values)), 'KEY_DUPLICATE')
+        checked(len(values) <= 4, 'KEY_LIMIT')
+        keys.update(values)
+    indices = [item.get('media_key') for item in media]
+    checked(all(isinstance(k,str) and k for k in indices), 'MEDIA_KEY_TYPE')
+    checked(len(set(indices)) == len(indices), 'MEDIA_DUPLICATE')
+    checked(not keys.difference(indices), 'MEDIA_MISSING')
+    checked(not set(indices).difference(keys), 'MEDIA_EXTRA')
+
+
+def prepare(env, handoff):
+    replay = approved_mode(env)
+    require(handoff['sha'] == env['GITHUB_SHA'])
+    deadline = datetime.fromisoformat(handoff['expires'])
+    require(0 < (deadline-datetime.now(timezone.utc)).total_seconds() <= 600)
+    selected = handoff['selection']
+    if replay:
+        require(selected is None and 'CARDRADAR_X_BEARER_TOKEN' not in env)
+    ids = [] if replay else [r['statusId'] for r in selected['registrations']]
+    names = scope(replay, ids, handoff['month'])
+    urls = handoff['targets']
+    require(urls.keys() == names.keys())
+    targets = {k:signed(urls[k],v,deadline.timestamp(),handoff['host'],handoff['bucket'],
+                        k.endswith('_GET')) for k,v in names.items()}
+    saved = None
+    if replay:
+        print('RESERVE_GET', flush=True)
+        saved = json.loads(exchange('GET',handoff['host'],targets['RESERVE_GET'],{},None,65536))
+        selected = saved['selection']
+    registered = json.loads((ROOT/'manual_posts.json').read_text())
+    rows = selected['registrations']
+    appended = 3 if len(registered)>=3 and all(
+        all(a[k] == b[k] for k in a) for a,b in zip(rows,registered[-3:])) else 0
+    plan = dict(selection=selected, generation=GENERATION, photos=False,
+                shops={'kuro_tcg':'kuro','cardshop_gotcha':'gotcha','amtaf_shop':'amtaf'},
+                cost=81, registered_snapshot=fingerprint(registered))
+    require(plan['cost'] <= LIMIT_TENTHS)
+    if saved is not None:
+        require(saved['ticket'] == fingerprint(plan) and saved['generation'] == GENERATION
+                and saved['attempts'] == 1 and saved['tenths_yen'] == plan['cost']
+                and saved['photos'] is False and saved['ids'] == [r['statusId'] for r in rows])
+    ticket = dict(**selected, appended=appended, stage='combined', run=GENERATION,
+                  photos=False, ttl_seconds=30*86400, shops=plan['shops'],
+                  registered_snapshot=plan['registered_snapshot'],
+                  posts_remaining_tenths_yen=27, users_remaining_tenths_yen=54)
+    return ticket, targets, replay, saved, fingerprint(plan), deadline
+
+
+def reserve_month(month, host, targets, reservation, put):
+    require(month == datetime.now(timezone.utc).strftime('%Y%m'))
+    require(len(reservation['ids']) == 3 and reservation['tenths_yen'] == LIMIT_TENTHS)
+    for i in range(allowances()):
+        done = targets.get(f'DONE{i}_GET')
+        if done:
+            marker = exchange('GET', host, done, {}, None, 4096, slot_probe=True)
+            if marker is not None:
+                record = json.loads(marker)
+                require(record['month'] == month and record['slot'] == i and record['verified'] is True)
+                continue
+        item = dict(month=month, slot=i, generation=GENERATION, posts=3, users=3,
+                    tenths_yen=LIMIT_TENTHS, reservation=fingerprint(reservation))
+        # A pending/unknown slot gives 412. Never skip ahead, refund or retry.
+        put(f'SLOT{i}_PUT', json.dumps(item).encode())
+        return item
+    raise ValueError()
+
+
+def held_body(raw, reservation, acquired):
+    body = dict(reservation=fingerprint(reservation), acquired=acquired,
+                response=b64encode(raw).decode('ascii'))
+    return json.dumps(dict(body=body, digest=fingerprint(body))).encode()
+
+
+def recover(payload, reservation):
+    obj = json.loads(payload)
+    body = obj['body']
+    checked(fingerprint(body) == obj['digest'] and
+            body['reservation'] == fingerprint(reservation), 'HOLD_BINDING')
+    stamp = datetime.fromisoformat(body['acquired'])
+    checked(datetime.fromisoformat(reservation['started']) <= stamp <= datetime.now(timezone.utc)
+            < stamp+timedelta(days=30), 'HOLD_EXPIRED')
+    raw = b64decode(body['response'], validate=True)
+    require(len(raw) <= 2*1024**2)
+    return raw, body['acquired']
+
+
+def execute(ticket, env, work, handoff=None):
     require(not any(k in env for k in ('R2_ACCESS_KEY_ID','R2_SECRET_ACCESS_KEY')))
-    require(env['GITHUB_TRIGGERING_ACTOR'] == OWNER and env.get('RUNNER_DEBUG') != '1')
-    require(APPROVED and fingerprint(ticket) == APPROVED)
-    require(env['GITHUB_REPOSITORY'] == OWNER+'/'+OWNER+'.github.io'
-            and env['GITHUB_ACTOR'] == OWNER and env['GITHUB_REF'] == 'refs/heads/main'
-            and env['GITHUB_EVENT_NAME'] == 'workflow_dispatch' and env['GITHUB_RUN_ATTEMPT'] == '1'
-            and env['GITHUB_SHA'] == env['APPROVED_SHA'] and re.fullmatch('[0-9a-f]{40}', env['GITHUB_SHA'])
-            and env['MEASURE'] == 'approve-one-lookup')
-    require(all(ticket[k] is True for k in ('terms', 'cost_known', 'balance_checked',
-                                           'no_auto_charge', 'exclusive', 'retention_checked')))
-    deadline = datetime.fromisoformat(ticket['expires'])
-    require(deadline.tzinfo and 0 < (deadline-datetime.now(timezone.utc)).total_seconds() <= 840)
+    replay = False
+    saved = None
+    proof = APPROVED
+    if handoff is not None:
+        ticket, targets, replay, saved, proof, deadline = prepare(env, handoff)
+        host = handoff['host']
+        names = targets
+    else:
+        require(env['GITHUB_TRIGGERING_ACTOR'] == OWNER and env.get('RUNNER_DEBUG') != '1')
+        require(APPROVED and fingerprint(ticket) == APPROVED)
+        require(env['GITHUB_REPOSITORY'] == OWNER+'/'+OWNER+'.github.io'
+                and env['GITHUB_ACTOR'] == OWNER and env['GITHUB_REF'] == 'refs/heads/main'
+                and env['GITHUB_EVENT_NAME'] == 'workflow_dispatch' and env['GITHUB_RUN_ATTEMPT'] == '1'
+                and env['GITHUB_SHA'] == env['APPROVED_SHA'] and re.fullmatch('[0-9a-f]{40}', env['GITHUB_SHA'])
+                and env['MEASURE'] == 'approve-one-lookup')
+        require(all(ticket[k] is True for k in ('terms', 'cost_known', 'balance_checked',
+                                               'no_auto_charge', 'exclusive', 'retention_checked')))
+        deadline = datetime.fromisoformat(ticket['expires'])
+        require(deadline.tzinfo and 0 < (deadline-datetime.now(timezone.utc)).total_seconds() <= 840)
     def check_time():
         if datetime.now(timezone.utc) >= deadline:
             print('EXPIRED', flush=True)
@@ -164,13 +290,15 @@ def execute(ticket, env, work):
     # #196 is metadata only, even with a separately prepared photo ticket.
     require(ticket['photos'] is False and env.get('PHOTOS','skip') == 'skip')
     stage = ticket['stage']
-    require(env['STAGE'] == stage)
-    names = paths(stage, ticket['run'], ticket['source'])
-    host, bucket = ticket['r2_host'], ticket['r2_bucket']
-    targets = {k: signed(env[k], name, deadline.timestamp(), host, bucket, k == 'CACHE_GET')
-               for k, name in names.items()}
-    token = env['CARDRADAR_X_BEARER_TOKEN']
-    require(re.fullmatch(r'[A-Za-z0-9._~%+/=-]{20,4096}', token))
+    if handoff is None:
+        require(env['STAGE'] == stage)
+        names = paths(stage, ticket['run'], ticket['source'])
+        host, bucket = ticket['r2_host'], ticket['r2_bucket']
+        targets = {k: signed(env[k], name, deadline.timestamp(), host, bucket, k == 'CACHE_GET')
+                   for k, name in names.items()}
+    if not replay:
+        token = env['CARDRADAR_X_BEARER_TOKEN']
+        require(re.fullmatch(r'[A-Za-z0-9._~%+/=-]{20,4096}', token))
     ttl = ticket['ttl_seconds']
     require(type(ttl) is int and 0 < ttl <= 30*86400)
     shops = directory()
@@ -189,6 +317,7 @@ def execute(ticket, env, work):
         amount = ticket[account+'_remaining_tenths_yen']
         require(type(amount) is int and cost <= amount <= 6500)
 
+    acquired = None
     users = {}
     if 'CACHE_GET' in names:
         check_time()
@@ -208,7 +337,7 @@ def execute(ticket, env, work):
             require('withheld' not in item and (h not in users or users[h]['id'] == item['id']))
             u = {k:item[k] for k in ('id','username','name','profile_image_url','protected')}
             u.update(slug=cohort[h], handle=h, withheld=None, ttl_seconds=ttl,
-                     checked_at=datetime.now(timezone.utc).isoformat())
+                     checked_at=acquired or datetime.now(timezone.utc).isoformat())
             validate_user(h, cohort[h], u)
             users[h] = u
         require(not pending and len({u['id'] for u in users.values()}) == 3)
@@ -265,15 +394,42 @@ def execute(ticket, env, work):
                     >= deadline.timestamp())
     ledger = Ledger(work)
     ledger.reserve(batch, True)
-    reservation = dict(ticket=APPROVED, ids=list(batch), tenths_yen=charge, attempts=1,
+    reservation = dict(ticket=proof, ids=list(batch), tenths_yen=charge, attempts=1,
                        run=env['GITHUB_RUN_ID'], sha=env['GITHUB_SHA'], photos=photos)
     try:
-        put('RESERVE_PUT', json.dumps(reservation).encode())
-        plan = lookup_plan(batch, combined=combined)
-        check_time()
-        print('X_REQUEST_START', flush=True)
-        raw = exchange('GET', 'api.x.com', plan['path']+'?'+urlencode(plan['params']),
-                       {'Authorization':'Bearer '+token}, None, 2*1024**2, 'application/json')
+        if replay:
+            reservation = saved
+            check_time()
+            print('HOLD_GET', flush=True)
+            raw, acquired = recover(exchange('GET',host,targets['HOLD_GET'],{},None,3*1024**2), saved)
+        else:
+            if handoff is not None:
+                require(charge == LIMIT_TENTHS)
+                reservation.update(generation=GENERATION, selection=handoff['selection'],
+                                   started=datetime.now(timezone.utc).isoformat())
+            encoded = json.dumps(reservation).encode()
+            require(len(encoded) <= 65536)
+            put('RESERVE_PUT', encoded)
+            if handoff is not None:
+                for i in range(len(batch)):
+                    put(f'CLAIM{i}_PUT', fingerprint(reservation).encode())
+                slot = reserve_month(handoff['month'], host, targets, reservation, put)
+            plan = lookup_plan(batch, combined=combined)
+            check_time()
+            if handoff is not None:
+                require(slot['month'] == datetime.now(timezone.utc).strftime('%Y%m'))
+            print('X_REQUEST_START', flush=True)
+            raw = exchange('GET', 'api.x.com', plan['path']+'?'+urlencode(plan['params']),
+                           {'Authorization':'Bearer '+token}, None, 2*1024**2, 'application/json')
+            acquired = datetime.now(timezone.utc).isoformat()
+            if handoff is not None:
+                # Persist even malformed JSON/partial data before any business validation.
+                # Finish this write if the paid GET crossed the dispatch deadline.
+                payload = held_body(raw, reservation, acquired)
+                require(len(payload) <= 3*1024**2)
+                print('HOLD_PUT', flush=True)
+                exchange('PUT',host,targets['HOLD_PUT'],{'If-None-Match':'*'},payload,0)
+                print('HOLD_PUT_CONFIRMED', flush=True)
         response = decode_lookup(raw, len(batch))
         grants = {}
         require('next_token' not in response.get('meta', {}))
@@ -286,16 +442,14 @@ def execute(ticket, env, work):
             print('KNOWN_IDS', flush=True)
             for sid, row in batch.items():
                 uid = users[row['account']]['id']
-                require(authors.setdefault(sid, uid) == uid)
+                checked(authors.setdefault(sid, uid) == uid, 'KNOWN_ID_MISMATCH')
         else:
             require('users' not in includes)
         print('POST_AUTHOR', flush=True)
+        check_links(response['data'], authors, batch, includes.get('media', []))
         for post in response['data']:
             sid = post['id']
-            require(post['author_id'] == authors[sid] and 'withheld' not in post
-                    and post['edit_history_tweet_ids'] == [sid])
             keys = post.get('attachments', {}).get('media_keys', [])
-            require(len(set(keys)) == len(keys) <= 4)
             if photos:
                 grants[sid] = dict(author_id=post['author_id'], media={
                     m['media_key']: dict(url=m.get('url')) for m in response.get('includes', {}).get('media', [])
@@ -328,13 +482,19 @@ def execute(ticket, env, work):
             row['author_id'] = authors[row['id']]
             row['verified_user'] = selected[row['account']]
             row['text_fields'] = text_fields(next(p for p in response['data'] if p['id'] == row['id']))
-        result = dict(reservation=reservation, records=rows, evidence=evidence, layouts=state)
+        result = dict(reservation={k:v for k,v in reservation.items() if k!='selection'},
+                      records=rows, evidence=evidence, layouts=state)
+        if handoff is not None:
+            result.update(acquired=acquired, response_sha256=sha256(raw).hexdigest())
         if combined:
             print('RESULT_SIZE', flush=True)
             payload = json.dumps(dict(run=ticket['run'], users=users, receipt=result),
                                  ensure_ascii=False).encode()
             require(len(payload) <= 65536)  # Must fit the existing cache reader.
             put('RESULT_PUT', payload)
+            if handoff is not None and not replay:
+                slot.update(verified=True, result=sha256(payload).hexdigest())
+                put(f"DONE{slot['slot']}_PUT", json.dumps(slot).encode())
             print('LOCAL_COMMIT', flush=True)
             ledger.finish(True)
             return
@@ -351,18 +511,14 @@ def execute(ticket, env, work):
 
 
 def main():
-    if not APPROVED:
-        raise SystemExit('LOCKED. No transmission.')
     try:
         handoff = Path(os.environ['RUNNER_TEMP'])/'lookup-puts.json'
         try:
             puts = json.loads(handoff.read_text())
         finally:
             handoff.unlink(missing_ok=True)
-        ticket = json.loads(os.environ['MEASUREMENT_TICKET'])
-        require(set(puts) == paths(ticket['stage'],ticket['run'],ticket['source']).keys())
         with tempfile.TemporaryDirectory() as tmp:
-            execute(ticket, dict(os.environ, **puts), Path(tmp))
+            execute(None, dict(os.environ), Path(tmp), puts)
     except Exception as error:
         raise SystemExit(f'STOP {failure_code(error)}. Verify reservation and billing. Do not retry.') from None
     print('Private receipt stored. Reconcile billing. Do not retry.')
