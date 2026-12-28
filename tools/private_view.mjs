@@ -90,8 +90,12 @@ export default {async fetch(req,env){
     const user=req.headers.get('oai-authenticated-user-id');
     check(user);
     const owner=hex(await crypto.subtle.digest('SHA-256',enc.encode(user)));
-    if(config.pair===true && k==='pair.html')return reply(owner,'text/plain');
-    check(config.pair!==true && config.owner===owner);
+    if(config.pair===true){
+      if(k==='pair.html')return reply(owner,'text/plain');
+      check(k!=='private-live.html' && !k.startsWith('private-photo/'));
+      return await asset(k)
+    }
+    check(config.owner===owner);
     if(!img && k!==area && k!=='private-live.html' && !stores.includes(k) &&
        !['osaka-nihonbashi.html','index.html'].includes(k))return await asset(k);
     let g;
