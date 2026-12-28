@@ -32,10 +32,11 @@ export default {async fetch(req,env){
     const u=new URL(req.url), stamp=req.headers.get('X-Time'), auth=req.headers.get('Authorization')||'';
     check(u.protocol==='https:'&&req.method==='GET'&&!u.search&&/^\/(index|area|detail[0-2]|image(?:[0-9]|1[01]))$/.test(u.pathname));
     check(/^[0-9]{13}$/.test(stamp)&&Math.abs(Date.now()-Number(stamp))<30000);
-    check(/^Bearer [0-9a-f]{64}$/.test(auth)&&/^[a-f0-9]{64}$/.test(env.VIEW_KEY));
+    check(/^Bearer [0-9a-f]{128}$/.test(auth));
     const gen=req.headers.get('X-Generation')||'';
-    const verifier=await crypto.subtle.importKey('raw',enc.encode(env.VIEW_KEY),{name:'HMAC',hash:'SHA-256'},false,['verify']);
-    check(await crypto.subtle.verify('HMAC',verifier,Uint8Array.from(auth.slice(7).match(/../g),h=>parseInt(h,16)),
+    const verifier=await crypto.subtle.importKey('spki',Uint8Array.from(atob(env.VIEW_PUBLIC_KEY),c=>c.charCodeAt(0)),
+      {name:'ECDSA',namedCurve:'P-256'},false,['verify']);
+    check(await crypto.subtle.verify({name:'ECDSA',hash:'SHA-256'},verifier,Uint8Array.from(auth.slice(7).match(/../g),h=>parseInt(h,16)),
       enc.encode([u.origin,u.pathname,stamp,gen].join('\n'))));
     const g=JSON.parse(env.VIEW_INDEX);
     const end=g.acquired+30*86400000;

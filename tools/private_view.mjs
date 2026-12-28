@@ -20,10 +20,9 @@ const enc=new TextEncoder();
 const hex=bytes=>Array.from(new Uint8Array(bytes),b=>b.toString(16).padStart(2,'0')).join('');
 async function relay(config,path,generation=''){
   check(/^https:\/\/[a-z0-9-]+\.[a-z0-9-]+\.workers\.dev$/.test(config.origin));
-  check(/^[a-f0-9]{64}$/.test(config.key));
   const stamp=String(Date.now());
-  const key=await crypto.subtle.importKey('raw',enc.encode(config.key),{name:'HMAC',hash:'SHA-256'},false,['sign']);
-  const sig=await crypto.subtle.sign('HMAC',key,enc.encode([config.origin,path,stamp,generation].join('\n')));
+  const key=await crypto.subtle.importKey('pkcs8',bytes(config.signingKey),{name:'ECDSA',namedCurve:'P-256'},false,['sign']);
+  const sig=await crypto.subtle.sign({name:'ECDSA',hash:'SHA-256'},key,enc.encode([config.origin,path,stamp,generation].join('\n')));
   return fetch(config.origin+path,{redirect:'error',cache:'no-store',headers:{
     Authorization:'Bearer '+hex(sig),'X-Time':stamp,'X-Generation':generation
   }})
