@@ -59,19 +59,28 @@ def presign(env, key, name):
 # Immutable UTC month slots. Only the first batch may be authorized here.
 # Each slot covers exactly three Posts and three expanded Users.
 MONTH_TENTHS, MONTH_POSTS, MONTH_USERS = 81, 3, 3
-PHOTO_MODES = ('approve-3-and-private-photos', 'approve-photos-no-x')
+RESUME = 'resume-photos-once-no-x'
+PHOTO_MODES = (RESUME, 'approve-3-and-private-photos', 'approve-photos-no-x')
 
 
 def allowances():
     return min(MONTH_TENTHS // LIMIT_TENTHS, MONTH_POSTS // 3, MONTH_USERS // 3)
 
 
-def photo_scope():
+def photo_scope(resume=False):
     base = 'users/'+GENERATION+'/'
     dest = 'private-preview/'+GENERATION+'/'
-    return dict(RESERVE_GET=base+'reservation.json', RESULT_GET=base+'users.json',
+    names = dict(RESERVE_GET=base+'reservation.json', RESULT_GET=base+'users.json',
                 HOLD_GET='pending/'+GENERATION+'/response.json',
                 PHOTO_LOCK_PUT=dest+'reservation.json', PACKAGE_PUT=dest+'overlay.zip')
+
+    if resume:
+        names['OLD_LOCK_GET'] = names.pop('PHOTO_LOCK_PUT')
+        names['PACKAGE_GET'] = names['PACKAGE_PUT']
+        names['RESUME_PUT'] = dest+'resume-1.json'
+        names.update({f'IMAGE{i}_PUT': 'pending/'+GENERATION+f'/resume-1/{i}.bin'
+                      for i in range(12)})
+    return names
 
 
 def scope(replay, ids, month):
@@ -131,11 +140,11 @@ def main():
         require('CARDRADAR_X_BEARER_TOKEN' not in env)
         photo = env.get('PHOTO_STEP') == 'yes'
         require(not photo or env['MODE'] in PHOTO_MODES)
-        require(photo or env['MODE'] != 'approve-photos-no-x')
+        require(photo or env['MODE'] not in ('approve-photos-no-x', RESUME))
         selected = None if replay or photo else selection(env['SELECTION'])
         ids = [] if replay or photo else [r['statusId'] for r in selected['registrations']]
         month = datetime.now(timezone.utc).strftime('%Y%m')
-        names = photo_scope() if photo else scope(replay, ids, month)
+        names = photo_scope(env['MODE'] == RESUME) if photo else scope(replay, ids, month)
         end = datetime.now(timezone.utc)+timedelta(minutes=10)
         if not replay:
             end = min(end, datetime.fromisoformat(LIVE_UNTIL))

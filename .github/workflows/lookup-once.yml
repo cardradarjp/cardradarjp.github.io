@@ -5,7 +5,7 @@ on:
       mode:
         description: '本人確認済の選別3件のみ・規約/非公開30日/残高/単価/自動課金OFF/他利用停止確認・想定$0.045を1回承認 / photos選択時は画像許諾済・12枚96MiBまで非公開限定'
         type: choice
-        options: [stop, approve-selected-3-once, reprocess-no-x, approve-3-and-private-photos, approve-photos-no-x, reprocess-and-photos-no-x]
+        options: [stop, approve-selected-3-once, reprocess-no-x, approve-3-and-private-photos, approve-photos-no-x, reprocess-and-photos-no-x, resume-photos-once-no-x]
         default: stop
         required: true
 permissions:
@@ -20,7 +20,7 @@ jobs:
       github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' &&
       github.actor == 'cardradarjp' && github.triggering_actor == 'cardradarjp' &&
       github.run_attempt == '1' &&
-      ((inputs.mode == 'approve-selected-3-once' || inputs.mode == 'approve-3-and-private-photos') || (inputs.mode == 'approve-3-and-private-photos' || inputs.mode == 'approve-photos-no-x' || inputs.mode == 'reprocess-and-photos-no-x') || inputs.mode == 'reprocess-no-x')
+      ((inputs.mode == 'approve-selected-3-once' || inputs.mode == 'approve-3-and-private-photos') || (inputs.mode == 'approve-3-and-private-photos' || inputs.mode == 'approve-photos-no-x' || inputs.mode == 'reprocess-and-photos-no-x' || inputs.mode == 'resume-photos-once-no-x') || inputs.mode == 'reprocess-no-x')
     environment: cardradar-r2
     runs-on: ubuntu-24.04
     timeout-minutes: 9
@@ -40,11 +40,11 @@ jobs:
           git diff --quiet HEAD
           sha256sum -c <<'PIN'
           d99c5edf718a754eab220253e37ec25ef4f2af5a414b9fc61c92106fbdc63921  tools/lookup_once.py
-          54812f9f6d9b45c2730132d60d716a1793e951e09bbf0c4b8bc0cd1cba6db061  tools/sign_lookup.py
+          1530a03089e9158bcefedf2c85a417eb48560773295b68ff757c643bf6d8777f  tools/sign_lookup.py
           36a00fa308c861e0498aa0daa22828dd7f6e010d65f6063d5e2399eb88fe59bc  tools/selected_lookup.py
           5454cc1eca47893500bc11d6ea4d0ada82530b33dfc595b8362f3192a4e2f9b7  tools/r2_probe.py
           f77430fa9a85695d0d1335c17026dd604da8a1206596096d34eeb53523506c2e  test.py
-          460d54832af524d09e0f753f4c63d3cb48850e6e04b138722f5883291fb2ae0a  tools/private_photos.py
+          d7dcd3df0fafcab588e84a94a6b479f69afd8f2bc574e070cc09ce7ea504aea3  tools/private_photos.py
           8e3918a72bc27a6566529b18882724552151f0bff50460c6a1ac84536156c385  tools/selected_preview.py
           932ee1299d6f82e827f5ed436baebedf1b76078ba61442bb1ba3b80b20236034  tools/register_posters.py
           d2ae76b33d364a02e3c7ff7478803cff17c5869ab410255ffc17be3992524180  tools/poster_layouts.py
@@ -52,14 +52,14 @@ jobs:
           PIN
           /usr/bin/python3.12 -I -S -B -c 'import sys; sys.path.insert(0,"tools"); import lookup_once, sign_lookup; sys.exit("PIL" in sys.modules)'
       - name: Verify pinned JPEG runtime before acquiring data
-        if: success() && runner.debug != '1' && (inputs.mode == 'approve-3-and-private-photos' || inputs.mode == 'approve-photos-no-x' || inputs.mode == 'reprocess-and-photos-no-x')
+        if: success() && runner.debug != '1' && (inputs.mode == 'approve-3-and-private-photos' || inputs.mode == 'approve-photos-no-x' || inputs.mode == 'reprocess-and-photos-no-x' || inputs.mode == 'resume-photos-once-no-x')
         run: |
           /usr/bin/python3.12 -I -m pip --isolated --disable-pip-version-check install --no-deps --no-cache-dir --only-binary=:all: --require-hashes --retries 0 --target "$RUNNER_TEMP/photo-lib" -r /dev/stdin <<'WHEEL'
           Pillow==13.0.0 --hash=sha256:42d63be3af4f9b951b199b0a9d23365d37ab14687e6d77b74940432c8515c4ca
           WHEEL
           /usr/bin/python3.12 -I -S -B -c 'import sys,os;sys.path[:0]=["tools",os.environ["RUNNER_TEMP"]+"/photo-lib"];import private_photos, PIL;assert PIL.__version__=="13.0.0"'
       - name: Prepare restricted R2 handoff
-        if: success() && runner.debug != '1' && inputs.mode != 'approve-photos-no-x'
+        if: success() && runner.debug != '1' && inputs.mode != 'approve-photos-no-x' && inputs.mode != 'resume-photos-once-no-x'
         env:
           SELECTION: ${{ (inputs.mode == 'approve-selected-3-once' || inputs.mode == 'approve-3-and-private-photos') && secrets.MEASUREMENT_TICKET || '' }}
           R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
@@ -76,9 +76,9 @@ jobs:
         if: success() && runner.debug != '1' && env.MODE == 'reprocess-no-x'
         run: /usr/bin/python3.12 -I -S -B -c 'import sys; sys.path.insert(0,"tools"); import lookup_once; lookup_once.main()'
       - name: Sign verified receipt reads and private output only
-        if: success() && runner.debug != '1' && (inputs.mode == 'approve-3-and-private-photos' || inputs.mode == 'approve-photos-no-x' || inputs.mode == 'reprocess-and-photos-no-x')
+        if: success() && runner.debug != '1' && (inputs.mode == 'approve-3-and-private-photos' || inputs.mode == 'approve-photos-no-x' || inputs.mode == 'reprocess-and-photos-no-x' || inputs.mode == 'resume-photos-once-no-x')
         env:
-          MODE: approve-photos-no-x
+          MODE: ${{ inputs.mode == 'resume-photos-once-no-x' && inputs.mode || 'approve-photos-no-x' }}
           PHOTO_STEP: 'yes'
           R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
           R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
@@ -87,8 +87,8 @@ jobs:
         run: /usr/bin/python3.12 -I -S -B tools/sign_lookup.py
       - name: Build private photo overlay without X credentials
         env:
-          MODE: approve-photos-no-x
-        if: success() && runner.debug != '1' && (inputs.mode == 'approve-3-and-private-photos' || inputs.mode == 'approve-photos-no-x' || inputs.mode == 'reprocess-and-photos-no-x')
+          MODE: ${{ inputs.mode == 'resume-photos-once-no-x' && inputs.mode || 'approve-photos-no-x' }}
+        if: success() && runner.debug != '1' && (inputs.mode == 'approve-3-and-private-photos' || inputs.mode == 'approve-photos-no-x' || inputs.mode == 'reprocess-and-photos-no-x' || inputs.mode == 'resume-photos-once-no-x')
         run: /usr/bin/python3.12 -I -S -B -c 'import sys,os;sys.path[:0]=["tools",os.environ["RUNNER_TEMP"]+"/photo-lib"];import private_photos;private_photos.main()'
       - if: always()
         run: rm -f -- "$RUNNER_TEMP/lookup-puts.json"
