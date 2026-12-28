@@ -173,7 +173,8 @@ def check_links(posts, authors, batch, media):
             values = att['media_keys'] = []
         checked(isinstance(values, list) and all(isinstance(k,str) and k for k in values), 'KEY_TYPE')
         checked(len(values) == len(set(values)), 'KEY_DUPLICATE')
-        checked(len(values) <= 4, 'KEY_LIMIT')
+        checked(keys.isdisjoint(values), 'KEY_SHARED')
+        checked(len(keys) + len(values) <= 12, 'KEY_LIMIT')
         keys.update(values)
     indices = [item.get('media_key') for item in media]
     checked(all(isinstance(k,str) and k for k in indices), 'MEDIA_KEY_TYPE')

@@ -162,7 +162,7 @@ def normalize(batch, response, grants, saved, state, ledger, *, receive=None, me
                 and grant.get('origin') in ('lookup', 'shop') and grant.get('split') is True
                 and grant.get('current') is True and grant.get('display') is True)
         if not ((allowed or (measurement and receive is not None)) and grant.get('author_id') == u['id']
-                and 0 < len(keys) <= 4 and len(set(keys)) == len(keys)):
+                and 0 < len(keys) <= (12 if measurement else 4) and len(set(keys)) == len(keys)):
             continue
         import replay_post as replay
         verified = []
