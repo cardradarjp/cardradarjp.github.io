@@ -9,10 +9,11 @@ import re
 import tempfile
 from zipfile import ZipFile
 
+from PIL import Image
 import lookup_once as lookup
 from selected_lookup import Ledger, LIMIT, normalize, require, select, ROOT
 from selected_preview import compile_files
-from sign_lookup import GENERATION, PHOTO_MODES, approved_mode, photo_scope
+from sign_lookup import RESUME, GENERATION, PHOTO_MODES, approved_mode, photo_scope
 
 CDN = 'pbs.twimg.com'
 
@@ -62,7 +63,8 @@ def validate(reservation, result, pending):
     lookup.check_links(response['data'], authors, batch, media)
     require(1 <= len(media) <= 12)
     table = {}
-    for item in media:
+    for number,item in enumerate(media,1):
+        print('PHOTO_SOURCE_AND_METADATA', number, flush=True)
         key = item['media_key']
         require(item['type']=='photo' and re.fullmatch('3_[0-9]+', key))
         require(re.fullmatch(r'https://pbs\.twimg\.com/media/[A-Za-z0-9_-]+\.jpg', item['url']))
@@ -78,19 +80,56 @@ def validate(reservation, result, pending):
     return batch, response, grants, table
 
 
-def package(work, validated, receipt_hash, check):
+def held_image(blob, receipt_hash, photo, index):
+    """Offline only. Call after validate() with the original unexpired receipt."""
+    header, raw = blob.split(b'\n', 1)
+    require(0 < len(raw) <= LIMIT and len(header) <= 1024)
+    require(json.loads(header) == dict(receipt=receipt_hash, source=lookup.fingerprint(photo),
+                                       sha256=sha256(raw).hexdigest(), index=index))
+    return raw
+
+
+def package(work, validated, receipt_hash, check, hold=None, *, saved=None):
+    require(saved is None or hold is None)
     batch, response, grants, table = validated
-    total = 0
+    total = count = 0
     def receive(photo, name):
-        nonlocal total
+        nonlocal total, count
         require(photo['url'] == 'https://'+CDN+'/media/'+name)
         path = work/name
         if not path.exists():
             check()
-            raw = lookup.exchange('GET',CDN,'/media/'+name,{},None,LIMIT,'image/jpeg')
+            require(count < 12)
+            print('PHOTO_SAVED' if saved is not None else 'PHOTO_GET', count+1, flush=True)
+            # Original rendition of the verified JPEG only. No fallback request.
+            target = '/media/'+name
+            if hold:
+                target = target[:-4]+'?format=jpg&name=orig'
+            if saved is not None:
+                raw = held_image(saved[count], receipt_hash, photo, count)
+            else:
+                raw = lookup.exchange('GET',CDN,target,{},None,LIMIT,'image/jpeg')
+            print('PHOTO_BYTES', flush=True)
             total += len(raw)
             require(0 < len(raw) <= LIMIT and total <= 12*LIMIT)
+            if hold:
+                print('PHOTO_HOLD', flush=True)
+                header = dict(receipt=receipt_hash, source=lookup.fingerprint(photo),
+                              sha256=sha256(raw).hexdigest(), index=count)
+                hold(f'IMAGE{count}_PUT', json.dumps(header).encode()+b'\n'+raw)
+                print('PHOTO_HELD', flush=True)
+            count += 1
             path.write_bytes(raw)
+        print('PHOTO_JPEG', flush=True)
+        with Image.open(path, formats=['JPEG']) as image:
+            w,h = image.size
+            lookup.checked(min(w,h) >= 128 and w*h <= 16_000_000, 'PHOTO_PIXEL_LIMIT')
+            print('PHOTO_EXIF_CHECK', flush=True)
+            lookup.checked(image.getexif().get(274,1) == 1, 'PHOTO_ORIENTATION')
+            lookup.checked((w,h) == (photo['width'],photo['height']), 'PHOTO_DIMENSION_MISMATCH')
+            print('PHOTO_DECODE', flush=True)
+            image.load()
+        print('PHOTO_LAYOUT_AND_HASH', flush=True)
         table[photo['media_key']]['sha256'] = sha256(path.read_bytes()).hexdigest()
         return path
 
@@ -104,6 +143,7 @@ def package(work, validated, receipt_hash, check):
         post = next(p for p in response['data'] if p['id']==row['id'])
         if post.get('note_tweet'):
             row['text'] = post['note_tweet']['text']
+    print('PHOTO_OVERLAY', flush=True)
     compile_files(rows,state,files)
     manifest = dict(generation=GENERATION, receipt=receipt_hash, bytes=total,
                     files={p:sha256(v).hexdigest() for p,v in files.items()})
@@ -134,9 +174,10 @@ def main():
             require(0 < (end-datetime.now(timezone.utc)).total_seconds() <= 600)
         check()
         host = hand['host']
-        require(hand['sha']==env['GITHUB_SHA'] and hand['targets'].keys()==photo_scope().keys())
+        resume = env['MODE'] == RESUME
+        require(hand['sha']==env['GITHUB_SHA'] and hand['targets'].keys()==photo_scope(resume).keys())
         paths = {k:lookup.signed(hand['targets'][k],v,end.timestamp(),host,hand['bucket'],
-                                 k.endswith('_GET')) for k,v in photo_scope().items()}
+                                 k.endswith('_GET')) for k,v in photo_scope(resume).items()}
         def get(k, limit=65536):
             check()
             return lookup.exchange('GET',host,paths[k],{},None,limit)
@@ -148,10 +189,19 @@ def main():
         validated = validate(json.loads(get('RESERVE_GET')), json.loads(receipt),
                              get('HOLD_GET',3*1024**2))
         digest = sha256(receipt).hexdigest()
-        put('PHOTO_LOCK_PUT',digest.encode())
+        if resume:
+            print('VERIFY_PRIOR_PHOTO_LOCK', flush=True)
+            require(get('OLD_LOCK_GET',64) == digest.encode())
+            check()
+            require(lookup.exchange('GET',host,paths['PACKAGE_GET'],{},None,0,slot_probe=True) is None)
+            print('RESERVE_PHOTO_RESUME', flush=True)
+            put('RESUME_PUT',digest.encode())
+        else:
+            put('PHOTO_LOCK_PUT',digest.encode())
         print('PRIVATE_IMAGES',flush=True)
         with tempfile.TemporaryDirectory() as tmp:
-            payload = package(Path(tmp), validated, digest, check)
+            payload = package(Path(tmp), validated, digest, check, put if resume else None)
+        print('PHOTO_PACKAGE_PUT', flush=True)
         put('PACKAGE_PUT',payload)
         print('PRIVATE_OVERLAY_CONFIRMED')
     except Exception as error:
