@@ -32,21 +32,24 @@ export default {async fetch(req,env){
     const u=new URL(req.url), stamp=req.headers.get('X-Time'), auth=req.headers.get('Authorization')||'';
     check(u.protocol==='https:'&&req.method==='GET'&&!u.search&&/^\/(index|area|detail[0-2]|image(?:[0-9]|1[01]))$/.test(u.pathname));
     check(/^[0-9]{13}$/.test(stamp)&&Math.abs(Date.now()-Number(stamp))<30000);
-    check(/^Bearer [0-9a-f]{128}$/.test(auth));
+    const parts=/^Bearer ([0-9a-f]{128})\.([A-Za-z0-9+/=]{1,4096})$/.exec(auth);
+    check(parts);
+    const [,signature,index]=parts;
     const gen=req.headers.get('X-Generation')||'';
     const verifier=await crypto.subtle.importKey('spki',Uint8Array.from(atob(env.VIEW_PUBLIC_KEY),c=>c.charCodeAt(0)),
       {name:'ECDSA',namedCurve:'P-256'},false,['verify']);
-    check(await crypto.subtle.verify({name:'ECDSA',hash:'SHA-256'},verifier,Uint8Array.from(auth.slice(7).match(/../g),h=>parseInt(h,16)),
-      enc.encode([u.origin,u.pathname,stamp,gen].join('\n'))));
-    const g=JSON.parse(env.VIEW_INDEX);
+    check(await crypto.subtle.verify({name:'ECDSA',hash:'SHA-256'},verifier,Uint8Array.from(signature.match(/../g),h=>parseInt(h,16)),
+      enc.encode([u.origin,u.pathname,stamp,gen,index].join('\n'))));
+    const raw=atob(index);
+    check(hex(await crypto.subtle.digest('SHA-256',enc.encode(raw)))===env.VIEW_INDEX_SHA256);
+    const g=JSON.parse(raw);
     const end=g.acquired+30*86400000;
     check(Number.isSafeInteger(g.acquired)&&g.acquired<=Date.now()&&Date.now()<end);
     check(/^[a-f0-9]{32}$/.test(g.generation)&&g.images.length===12&&g.details.length===3);
     check(Number.isSafeInteger(g.size)&&g.size>0&&g.size<=110*1024**2);
     if(u.pathname==='/index'){
       check(!gen);
-      const {generation,acquired,size,images,details,area}=g;
-      return new Response(JSON.stringify({generation,acquired,size,images,details,area}),{headers})
+      return new Response(null,{status:204,headers})
     }
     check(g.generation===gen);
     const slots=[g.area,...g.details,...g.images];

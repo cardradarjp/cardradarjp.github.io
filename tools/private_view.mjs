@@ -20,17 +20,19 @@ const enc=new TextEncoder();
 const hex=bytes=>Array.from(new Uint8Array(bytes),b=>b.toString(16).padStart(2,'0')).join('');
 async function relay(config,path,generation=''){
   check(/^https:\/\/[a-z0-9-]+\.[a-z0-9-]+\.workers\.dev$/.test(config.origin));
+  const index=btoa(config.index);
+  check(index.length<=4096);
   const stamp=String(Date.now());
   const key=await crypto.subtle.importKey('pkcs8',bytes(config.signingKey),{name:'ECDSA',namedCurve:'P-256'},false,['sign']);
-  const sig=await crypto.subtle.sign({name:'ECDSA',hash:'SHA-256'},key,enc.encode([config.origin,path,stamp,generation].join('\n')));
+  const sig=await crypto.subtle.sign({name:'ECDSA',hash:'SHA-256'},key,enc.encode([config.origin,path,stamp,generation,index].join('\n')));
   return fetch(config.origin+path,{redirect:'error',cache:'no-store',headers:{
-    Authorization:'Bearer '+hex(sig),'X-Time':stamp,'X-Generation':generation
+    Authorization:'Bearer '+hex(sig)+'.'+index,'X-Time':stamp,'X-Generation':generation
   }})
 }
 async function grant(config){
   const r=await relay(config,'/index');
-  check(r.status===200);
-  const g=await r.json();
+  check(r.status===204);
+  const g=JSON.parse(config.index);
   check(Number.isSafeInteger(g.acquired)&&g.acquired<=Date.now()&&/^[a-f0-9]{32}$/.test(g.generation));
   g.end=g.acquired+30*86400000;
   check(Date.now()<g.end && g.images.length===12 && g.details.length===3);
