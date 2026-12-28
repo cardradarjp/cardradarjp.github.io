@@ -65,3 +65,18 @@ def ranges(archive, verified):
     check('selected_' not in pilot.split('// Join only complete, adjacent 2x2 rectangles.')[0])
     return dict(size=size,area=span(AREA),images=photos,
                 details=[span('stores/'+s+'.html') for s in ('kuro','gotcha','amtaf')])
+
+
+def relay_index(archive, verified, receipt_bytes, generation):
+    """After verify(): return the private Worker setting in memory; do not print."""
+    from datetime import datetime, timezone, timedelta
+    import re
+    check(re.fullmatch('[a-f0-9]{32}', generation))
+    manifest = json.loads(archive.read('manifest.json'))
+    receipt = json.loads(receipt_bytes)
+    check(receipt['run'] == manifest['generation'] == generation)
+    check(manifest['receipt'] == hashlib.sha256(receipt_bytes).hexdigest())
+    acquired = datetime.fromisoformat(receipt['receipt']['acquired'])
+    check(acquired <= datetime.now(timezone.utc) < acquired+timedelta(days=30))
+    return dict(ranges(archive, verified), generation=generation,
+                acquired=int(acquired.timestamp()*1000))

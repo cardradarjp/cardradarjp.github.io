@@ -16,24 +16,34 @@ async function asset(k){
   const [type,data]=base[k];
   return reply(new Response(bytes(data)).body.pipeThrough(new DecompressionStream('gzip')),type)
 }
-function grant(req,env){
-  const g=JSON.parse(env.PRIVATE_VIEW);
-  check(g.owner && req.headers.get('oai-authenticated-user-id')===g.owner);
-  const u=new URL(g.url), q=u.searchParams, ttl=Number(q.get('X-Amz-Expires'));
-  check(u.origin==='https://'+u.hostname && /^[a-f0-9]{32}\.r2\.cloudflarestorage\.com$/.test(u.hostname));
-  check(!u.username&&!u.password&&!u.hash&&/^\/[a-z0-9-]+\/cardradar\/verified-lookup\/private-preview\/[a-f0-9]{32}\/overlay\.zip$/.test(u.pathname));
-  check(q.get('X-Amz-SignedHeaders')==='host' && q.has('X-Amz-Signature') && ttl>0 && ttl<=3600);
-  const t=Date.parse(q.get('X-Amz-Date').replace(/^(\d{4})(\d\d)(\d\d)T(\d\d)(\d\d)(\d\d)Z$/,'$1-$2-$3T$4:$5:$6Z'));
-  check(Number.isSafeInteger(g.acquired)&&g.acquired<=Date.now()&&t<=Date.now());
-  g.end=Math.min(g.acquired+30*86400000,t+ttl*1000);
-  check(Date.now()<g.end && g.images.length===12);
+const enc=new TextEncoder();
+const hex=bytes=>Array.from(new Uint8Array(bytes),b=>b.toString(16).padStart(2,'0')).join('');
+async function relay(config,path,generation=''){
+  check(/^https:\/\/[a-z0-9-]+\.[a-z0-9-]+\.workers\.dev$/.test(config.origin));
+  check(/^[a-f0-9]{64}$/.test(config.key));
+  const stamp=String(Date.now());
+  const key=await crypto.subtle.importKey('raw',enc.encode(config.key),{name:'HMAC',hash:'SHA-256'},false,['sign']);
+  const sig=await crypto.subtle.sign('HMAC',key,enc.encode([config.origin,path,stamp,generation].join('\n')));
+  return fetch(config.origin+path,{redirect:'error',cache:'no-store',headers:{
+    Authorization:'Bearer '+hex(sig),'X-Time':stamp,'X-Generation':generation
+  }})
+}
+async function grant(config){
+  const r=await relay(config,'/index');
+  check(r.status===200);
+  const g=await r.json();
+  check(Number.isSafeInteger(g.acquired)&&g.acquired<=Date.now()&&/^[a-f0-9]{32}$/.test(g.generation));
+  g.end=g.acquired+30*86400000;
+  check(Date.now()<g.end && g.images.length===12 && g.details.length===3);
+  g.config=config;
   return g
 }
 async function read(g,entry,limit){
   const [start,n,hash]=entry;
   check(Number.isSafeInteger(start)&&start>0&&Number.isSafeInteger(n)&&n>0&&n<=limit&&start+n<=110*1024**2);
   const range=start+'-'+(start+n-1);
-  const r=await fetch(g.url,{redirect:'error',cache:'no-store',headers:{Range:'bytes='+range}});
+  const path=entry===g.area?'/area':g.images.includes(entry)?'/image'+g.images.indexOf(entry):'/detail'+g.details.indexOf(entry);
+  const r=await relay(g.config,path,g.generation);
   check(r.status===206&&r.headers.get('Content-Range')==='bytes '+range+'/'+g.size&&Number(r.headers.get('Content-Length'))===n&&!r.headers.has('Content-Encoding'));
   const raw=await r.arrayBuffer();
   check(raw.byteLength===n&&Date.now()<g.end);
@@ -64,7 +74,7 @@ function photos(src,g){
   return src.replace(/\/assets\/selected_([a-f0-9]{64})\.jpg/g,(path,hex)=>{
     const index=g.images.findIndex(e=>Array.from(bytes(e[2]),b=>b.toString(16).padStart(2,'0')).join('')===hex);
     if(index<0){check(Object.hasOwn(base,path.slice(1)));return path}
-    return '/private-photo/'+index+'.jpg'
+    return '/private-photo/'+index+'.jpg?v='+encodeURIComponent(g.images[index][2].slice(0,16))
   })
 }
 export default {async fetch(req,env){
@@ -77,14 +87,22 @@ export default {async fetch(req,env){
     // Expiry must not disable the original owner-only site. Never serve a
     // protected response or asset on an authentication/configuration failure.
     const config=JSON.parse(env.PRIVATE_VIEW);
-    check(config.owner && req.headers.get('oai-authenticated-user-id')===config.owner);
+    const user=req.headers.get('oai-authenticated-user-id');
+    check(user);
+    const owner=hex(await crypto.subtle.digest('SHA-256',enc.encode(user)));
+    if(config.pair===true && k==='pair.html')return reply(owner,'text/plain');
+    check(config.pair!==true && config.owner===owner);
+    if(!img && k!==area && k!=='private-live.html' && !stores.includes(k) &&
+       !['osaka-nihonbashi.html','index.html'].includes(k))return await asset(k);
     let g;
-    try { g=grant(req,env) } catch {
+    try { g=await grant(config) } catch {
       check(!img && !k.startsWith('private-photo/'));
       return await asset(k)
     }
     if(img){
-      const raw=await read(g,g.images[Number(img[1])],8*1024**2);
+      const entry=g.images[Number(img[1])];
+      check(u.searchParams.get('v')===entry[2].slice(0,16));
+      const raw=await read(g,entry,8*1024**2);
       check(new DataView(raw).getUint16(0)===0xffd8);
       return reply(raw,'image/jpeg')
     }
@@ -98,9 +116,9 @@ export default {async fetch(req,env){
     if(k.endsWith('.html')){
       const idx=stores.indexOf(k);
       let page=idx<0?await (await asset(k)).text():photos(decode(await read(g,g.details[idx],512*1024)),g);
-      const ms=g.end-Date.now();
+      const ms=Math.min(3600000,g.end-Date.now());
       check(ms>0&&page.includes('</head>'));
-      const guard='<script>(()=>{const clear=()=>{document.documentElement.replaceChildren();window.stop()};addEventListener("pagehide",clear);addEventListener("pageshow",e=>{if(e.persisted)location.reload()});const end=Date.now()+'+ms+';setTimeout(clear,'+ms+');document.addEventListener("visibilitychange",async()=>{if(Date.now()>=end)return clear();if(!document.hidden){try{const r=await fetch("/private-live",{cache:"no-store",redirect:"error"});if(!r.ok)clear()}catch{clear()}}})})()</script>';
+      const guard='<script>(()=>{const clear=()=>{document.documentElement.replaceChildren();window.stop()};addEventListener("pagehide",clear);addEventListener("pageshow",e=>{if(e.persisted)location.reload()});const end=Date.now()+'+ms+';setTimeout(()=>location.reload(),'+ms+');document.addEventListener("visibilitychange",async()=>{if(Date.now()>=end)return clear();if(!document.hidden){try{const r=await fetch("/private-live",{cache:"no-store",redirect:"error"});if(!r.ok)clear()}catch{clear()}}})})()</script>';
       return reply(page.replace('</head>',guard+'</head>'),'text/html; charset=utf-8')
     }
     return await asset(k)
