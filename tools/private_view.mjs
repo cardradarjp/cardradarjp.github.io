@@ -25,12 +25,14 @@ async function relay(config,path,generation=''){
   const stamp=String(Date.now());
   const key=await crypto.subtle.importKey('pkcs8',bytes(config.signingKey),{name:'ECDSA',namedCurve:'P-256'},false,['sign']);
   const sig=await crypto.subtle.sign({name:'ECDSA',hash:'SHA-256'},key,enc.encode([config.origin,path,stamp,generation,index].join('\n')));
+  if(config.report)config.report('NETWORK');
   return fetch(config.origin+path,{redirect:'error',cache:'no-store',headers:{
     Authorization:'Bearer '+hex(sig)+'.'+index,'X-Time':stamp,'X-Generation':generation
   }})
 }
 async function grant(config){
   const r=await relay(config,'/index');
+  if(config.report)config.report(r.status===204?'INDEX':'AUTH_HTTP_'+r.status);
   check(r.status===204);
   const g=JSON.parse(config.index);
   check(Number.isSafeInteger(g.acquired)&&g.acquired<=Date.now()&&/^[a-f0-9]{32}$/.test(g.generation));
@@ -45,7 +47,9 @@ async function read(g,entry,limit){
   const range=start+'-'+(start+n-1);
   const path=entry===g.area?'/area':g.images.includes(entry)?'/image'+g.images.indexOf(entry):'/detail'+g.details.indexOf(entry);
   const r=await relay(g.config,path,g.generation);
+  if(g.config.report)g.config.report(r.status===206?'RANGE':'READ_HTTP_'+r.status);
   check(r.status===206&&r.headers.get('Content-Range')==='bytes '+range+'/'+g.size&&Number(r.headers.get('Content-Length'))===n&&!r.headers.has('Content-Encoding'));
+  if(g.config.report)g.config.report('CONTENT');
   const raw=await r.arrayBuffer();
   check(raw.byteLength===n&&Date.now()<g.end);
   const digest=new Uint8Array(await crypto.subtle.digest('SHA-256',raw));
@@ -97,6 +101,26 @@ export default {async fetch(req,env){
       return await asset(k)
     }
     check(config.owner===owner);
+    if(k==='private-check.html'){
+      // Owner-only, fixed labels. Never return response text or request metadata.
+      let stage='LOCAL', part='INDEX';
+      config.report=value=>{stage=value};
+      try{
+        const index=JSON.parse(config.index);
+        if(Date.now()>=index.acquired+30*86400000)return reply('EXPIRED','text/plain');
+        const g=await grant(config);
+        part='AREA';
+        const raw=await read(g,g.area,1024**2);
+        stage='MERGE';
+        const src=await (await asset(area)).text();
+        const js=photos(combine(src,new TextDecoder('utf-8',{fatal:true}).decode(raw)),g);
+        check(new Set([...js.matchAll(/\/private-photo\/(\d+)\.jpg/g)].map(m=>m[1])).size===12);
+        part='PHOTO';
+        const image=await read(g,g.images[0],8*1024**2);
+        check(new DataView(image).getUint16(0)===0xffd8);
+        return reply('MERGED_12 PHOTO_1_OK','text/plain')
+      }catch{return reply(part+'_'+stage,'text/plain')}
+    }
     if(!img && k!==area && k!=='private-live.html' && !stores.includes(k) &&
        !['osaka-nihonbashi.html','index.html'].includes(k))return await asset(k);
     let g;
