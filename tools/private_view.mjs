@@ -82,12 +82,43 @@ function photos(src,g){
     return '/private-photo/'+index+'.jpg?v='+encodeURIComponent(g.images[index][2].slice(0,16))
   })
 }
+function region(page){
+  // Use the ordinary owner page even if the relay falls back to static data.
+  const status=`<script>
+  document.addEventListener('DOMContentLoaded',()=>{
+    const label=document.createElement('div');
+    label.setAttribute('role','status');
+    label.style.cssText='text-align:center;background:#eef5ff;color:#183455;font:13px/2 sans-serif';
+    document.body.prepend(label);
+    const show=s=>label.textContent='接続確認 · '+s;
+    show('確認中');
+    setTimeout(async()=>{
+      const count=()=>new Set(Array.from(document.querySelectorAll('#timelineList img[src^="/private-photo/"]'),i=>i.src)).size;
+      if(count()===12){show('新着画像 12件');return}
+      const ctrl=new AbortController();
+      const timer=setTimeout(()=>ctrl.abort(),12000);
+      try{
+        const r=await fetch('/private-check.html',{cache:'no-store',redirect:'error',signal:ctrl.signal});
+        if(!r.ok){show('CHECK_HTTP_'+r.status);return}
+        const code=await r.text();
+        show(/^(EXPIRED|MERGED_12 PHOTO_1_OK|(INDEX|AREA|PHOTO)_(LOCAL|NETWORK|INDEX|MERGE|RANGE|CONTENT|(AUTH|READ)_HTTP_[0-9]{3}))$/.test(code)?code+' · 表示 '+count():'CHECK_RESPONSE')
+      }catch{show('CHECK_NETWORK')}finally{clearTimeout(timer)}
+    },3500)
+  },{once:true})
+  </script>`;
+  return reply(page.replace('</head>',status+'</head>'),'text/html; charset=utf-8')
+}
 export default {async fetch(req,env){
   try{
     const u=new URL(req.url);
-    check(req.method==='GET' && !['cross-site','same-site'].includes(req.headers.get('Sec-Fetch-Site')));
+    check(req.method==='GET');
     let k=u.pathname.slice(1)||'index.html';
     if(!k.split('/').pop().includes('.')) k+='.html';
+    const regionPage=k==='osaka-nihonbashi.html';
+    if(['cross-site','same-site'].includes(req.headers.get('Sec-Fetch-Site'))){
+      check((regionPage||k==='private-check.html'||k==='index.html') &&
+        req.headers.get('Sec-Fetch-Mode')==='navigate' && req.headers.get('Sec-Fetch-Dest')==='document');
+    }
     const img=k.match(/^private-photo\/(\d{1,2})\.jpg$/);
     // Expiry must not disable the original owner-only site. Never serve a
     // protected response or asset on an authentication/configuration failure.
@@ -126,6 +157,7 @@ export default {async fetch(req,env){
     let g;
     try { g=await grant(config) } catch {
       check(!img && !k.startsWith('private-photo/'));
+      if(regionPage)return region(await (await asset(k)).text());
       return await asset(k)
     }
     if(img){
@@ -148,7 +180,8 @@ export default {async fetch(req,env){
       const ms=Math.min(3600000,g.end-Date.now());
       check(ms>0&&page.includes('</head>'));
       const guard='<script>(()=>{const clear=()=>{document.documentElement.replaceChildren();window.stop()};addEventListener("pagehide",clear);addEventListener("pageshow",e=>{if(e.persisted)location.reload()});const end=Date.now()+'+ms+';setTimeout(()=>location.reload(),'+ms+');document.addEventListener("visibilitychange",async()=>{if(Date.now()>=end)return clear();if(!document.hidden){try{const r=await fetch("/private-live",{cache:"no-store",redirect:"error"});if(!r.ok)clear()}catch{clear()}}})})()</script>';
-      return reply(page.replace('</head>',guard+'</head>'),'text/html; charset=utf-8')
+      page=page.replace('</head>',guard+'</head>');
+      return regionPage?region(page):reply(page,'text/html; charset=utf-8')
     }
     return await asset(k)
   }catch{return new Response(null,{status:404,headers})}
